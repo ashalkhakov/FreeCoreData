@@ -4202,7 +4202,8 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModel(void)
 }
 
 /* The siblings' model and a new entity, Tag, its tags many to many with
-   the units: a join table, and entities the store does not have yet. */
+   the units (a join table, of an entity the store does not have yet), and
+   a bee's favourite tag (a new column, and its index, on a table it has). */
 static NSManagedObjectModel *CDSQLSiblingColumnsModelWithTags(void)
 {
     NSManagedObjectModel *model = CDSQLSiblingColumnsModel();
@@ -4229,7 +4230,23 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModelWithTags(void)
     [units setDestinationEntity:unit];
     [tags setInverseRelationship:units];
     [units setInverseRelationship:tags];
-    [tag setProperties:@[ label, units ]];
+    NSEntityDescription *bee = [[model entitiesByName] objectForKey:@"Bee"];
+    NSRelationshipDescription *favourite = [[NSRelationshipDescription alloc] init];
+    NSRelationshipDescription *fans = [[NSRelationshipDescription alloc] init];
+    [favourite setName:@"favourite"];
+    [favourite setMinCount:0];
+    [favourite setMaxCount:1];
+    [favourite setOptional:YES];
+    [favourite setDestinationEntity:tag];
+    [fans setName:@"fans"];
+    [fans setMinCount:0];
+    [fans setMaxCount:0];
+    [fans setOptional:YES];
+    [fans setDestinationEntity:bee];
+    [favourite setInverseRelationship:fans];
+    [fans setInverseRelationship:favourite];
+    [bee setProperties:[[bee properties] arrayByAddingObject:favourite]];
+    [tag setProperties:@[ label, units, fans ]];
     [unit setProperties:[[unit properties] arrayByAddingObject:tags]];
     [model setEntities:[[model entities] arrayByAddingObject:tag]];
     return model;
@@ -4395,9 +4412,10 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModelWithTags(void)
 
 /* Such a store opened with a model that adds an entity and a many-to-many
    to it, migrated in place: the columns given first, indexed only for
-   what the store has; then the new entity, its join table and their
-   indexes. (The columns' indexes were made for every entity of the model:
-   one with no Z_ENT yet named a join table Z_0... that was not there.) */
+   then the new entity, its join table, the bee's new column and their
+   indexes. (The columns' indexes were made for the model it migrates to
+   before it was migrated: a join table Z_0... of an entity with no Z_ENT
+   yet, a column not yet added.) */
 - (void)testAStoreWithSharedColumnsMigratesToANewManyToMany
 {
     [self destroySiblingColumnsSchema];
@@ -4412,11 +4430,17 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModelWithTags(void)
     NSManagedObject *tag = [NSEntityDescription insertNewObjectForEntityForName:@"Tag" inManagedObjectContext:context];
     [tag setValue:@"spare" forKey:@"label"];
     [tag setValue:[NSSet setWithArray:units] forKey:@"units"];
+    NSFetchRequest *bees = [NSFetchRequest fetchRequestWithEntityName:@"Bee"];
+    NSArray *found = [context executeFetchRequest:bees error:NULL];
+    XCTAssertEqual([found count], (NSUInteger)2);
+    [[found firstObject] setValue:tag forKey:@"favourite"];
     NSError *error = nil;
     XCTAssertTrue([context save:&error], @"%@", error);
 
     context = [self siblingColumnsContextOfModel:CDSQLSiblingColumnsModelWithTags() options:nil];
     units = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Unit"] error:NULL];
     XCTAssertEqualObjects([[[[units firstObject] valueForKey:@"tags"] allObjects] valueForKey:@"label"], @[ @"spare" ]);
+    NSArray *tags = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Tag"] error:NULL];
+    XCTAssertEqual([[[tags firstObject] valueForKey:@"fans"] count], (NSUInteger)1);
     [self destroySiblingColumnsSchema];
 }
