@@ -4201,12 +4201,53 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModel(void)
     return model;
 }
 
+/* The siblings' model and a new entity, Tag, its tags many to many with
+   the units: a join table, and entities the store does not have yet. */
+static NSManagedObjectModel *CDSQLSiblingColumnsModelWithTags(void)
+{
+    NSManagedObjectModel *model = CDSQLSiblingColumnsModel();
+    NSEntityDescription *unit = [[model entitiesByName] objectForKey:@"Unit"];
+    NSEntityDescription *tag = [[NSEntityDescription alloc] init];
+    NSRelationshipDescription *tags = [[NSRelationshipDescription alloc] init];
+    NSRelationshipDescription *units = [[NSRelationshipDescription alloc] init];
+    NSAttributeDescription *label = [[NSAttributeDescription alloc] init];
+
+    [tag setName:@"Tag"];
+    [tag setManagedObjectClassName:@"NSManagedObject"];
+    [label setName:@"label"];
+    [label setAttributeType:NSStringAttributeType];
+    [label setOptional:YES];
+    [tags setName:@"tags"];
+    [tags setMinCount:0];
+    [tags setMaxCount:0];
+    [tags setOptional:YES];
+    [tags setDestinationEntity:tag];
+    [units setName:@"units"];
+    [units setMinCount:0];
+    [units setMaxCount:0];
+    [units setOptional:YES];
+    [units setDestinationEntity:unit];
+    [tags setInverseRelationship:units];
+    [units setInverseRelationship:tags];
+    [tag setProperties:@[ label, units ]];
+    [unit setProperties:[[unit properties] arrayByAddingObject:tags]];
+    [model setEntities:[[model entities] arrayByAddingObject:tag]];
+    return model;
+}
+
 - (NSManagedObjectContext *)siblingColumnsContext
 {
+    return [self siblingColumnsContextOfModel:CDSQLSiblingColumnsModel() options:nil];
+}
+
+- (NSManagedObjectContext *)siblingColumnsContextOfModel:(NSManagedObjectModel *)model options:(NSDictionary *)extra
+{
     NSPersistentStoreCoordinator *coordinator =
-        [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:CDSQLSiblingColumnsModel()];
+        [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
     NSMutableDictionary *options = [self.storeOptions mutableCopy];
     NSError *error = nil;
+
+    [options addEntriesFromDictionary:extra ?: @{}];
 
     options[[self schemaNameOptionKey]] = [NSString stringWithFormat:@"%@_col", self.storeOptions[[self schemaNameOptionKey]]];
     XCTAssertNotNil([coordinator addPersistentStoreWithType:[self storeType] configuration:nil
@@ -4306,15 +4347,11 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModel(void)
     [self destroySiblingColumnsSchema];
 }
 
-/* A store made before siblings' properties had columns of their own - one
-   ZUNIT and one ZNOTE for all of them, an ordered to-many's order in
-   Z_FOK_<to-many> - gets them when it is opened, each with its own
-   entities' values. */
-- (void)testAStoreWithSiblingsSharingAColumnIsGivenTheirOwn
+/* The siblings' store made as one made before they had columns of their
+   own: one ZUNIT and one ZNOTE for all of them, an ordered to-many's order
+   in Z_FOK_<to-many>. */
+- (void)shareSiblingColumns
 {
-    [self destroySiblingColumnsSchema];
-    [self fillSiblingColumns];
-
     NSManagedObjectContext *context = [self siblingColumnsContext];
     id<CDSQLStoreCatalogue> store = (id)[[[context persistentStoreCoordinator] persistentStores] firstObject];
     for (NSString *sql in @[ @"UPDATE \"ZROOT\" SET \"ZUNIT\" = COALESCE(\"ZUNIT\", \"ZUNIT1\", \"ZUNIT2\"), \"ZNOTE\" = COALESCE(\"ZNOTE\", \"ZNOTE2\")",
@@ -4327,10 +4364,19 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModel(void)
         XCTAssertNotNil([store execute:sql parameters:nil error:&error], @"%@: %@", sql, error);
     }
     XCTAssertEqualObjects([self siblingColumn:@"ZUNIT1" ofEntity:@"Bee" inContext:context], @[ @"no column" ]);
-    context = nil;
-    store = nil;
+}
 
-    context = [self siblingColumnsContext];
+/* A store made before siblings' properties had columns of their own - one
+   ZUNIT and one ZNOTE for all of them, an ordered to-many's order in
+   Z_FOK_<to-many> - gets them when it is opened, each with its own
+   entities' values. */
+- (void)testAStoreWithSiblingsSharingAColumnIsGivenTheirOwn
+{
+    [self destroySiblingColumnsSchema];
+    [self fillSiblingColumns];
+    [self shareSiblingColumns];
+
+    NSManagedObjectContext *context = [self siblingColumnsContext];
     [self assertSiblingColumnsInContext:context label:@"upgraded"];
     XCTAssertEqualObjects([self siblingColumn:@"ZNOTE" ofEntity:@"Bee" inContext:context], (@[ @"-", @"-" ]));
 
@@ -4344,5 +4390,33 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModel(void)
         XCTAssertTrue([context save:&error], @"%@", error);
         XCTAssertEqualObjects([self siblingColumn:@"ZNOTE1" ofEntity:@"Bee" inContext:context], (@[ @"30", @"20" ]));
     }
+    [self destroySiblingColumnsSchema];
+}
+
+/* Such a store opened with a model that adds an entity and a many-to-many
+   to it, migrated in place: the columns given first, indexed only for
+   what the store has; then the new entity, its join table and their
+   indexes. (The columns' indexes were made for every entity of the model:
+   one with no Z_ENT yet named a join table Z_0... that was not there.) */
+- (void)testAStoreWithSharedColumnsMigratesToANewManyToMany
+{
+    [self destroySiblingColumnsSchema];
+    [self fillSiblingColumns];
+    [self shareSiblingColumns];
+
+    NSManagedObjectContext *context = [self siblingColumnsContextOfModel:CDSQLSiblingColumnsModelWithTags()
+                                                                 options:@{ [self migrateSchemaOptionKey] : @YES }];
+    [self assertSiblingColumnsInContext:context label:@"migrated"];
+    NSArray *units = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Unit"] error:NULL];
+    XCTAssertEqual([units count], (NSUInteger)1);
+    NSManagedObject *tag = [NSEntityDescription insertNewObjectForEntityForName:@"Tag" inManagedObjectContext:context];
+    [tag setValue:@"spare" forKey:@"label"];
+    [tag setValue:[NSSet setWithArray:units] forKey:@"units"];
+    NSError *error = nil;
+    XCTAssertTrue([context save:&error], @"%@", error);
+
+    context = [self siblingColumnsContextOfModel:CDSQLSiblingColumnsModelWithTags() options:nil];
+    units = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Unit"] error:NULL];
+    XCTAssertEqualObjects([[[[units firstObject] valueForKey:@"tags"] allObjects] valueForKey:@"label"], @[ @"spare" ]);
     [self destroySiblingColumnsSchema];
 }

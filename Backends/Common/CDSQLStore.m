@@ -5412,6 +5412,12 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
      if(!relationshipUsesJoinTable(candidate))
       continue;
 
+     /* Both its ends the store's (numbered): a join table is named by
+        their Z_ENTs, and is made with the newer of them. */
+     if([_entityIDs objectForKey:[[candidate entity] name]]==nil ||
+        [_entityIDs objectForKey:[[candidate destinationEntity] name]]==nil)
+      continue;
+
      /* The canonical side, whichever side the dictionary gives first:
         the columns, key and index come out the same every time. */
      NSRelationshipDescription *relationship=[self _canonicalJoinRelationship:candidate];
@@ -5699,7 +5705,19 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
      }
    }
 
-   return !upgraded || [self _createIndexesForEntities:entities error:error];
+   /* Indexed only what the store has already: an entity new in the model
+      has no Z_ENT and no table yet, nor its join tables; migrating the
+      schema, after this, makes them and their indexes. */
+   if(!upgraded)
+    return YES;
+
+   NSMutableArray *stored=[NSMutableArray array];
+
+   for(NSEntityDescription *entity in entities)
+    if([_entityIDs objectForKey:[entity name]]!=nil)
+     [stored addObject:entity];
+
+   return [self _createIndexesForEntities:stored error:error];
 }
 
 /* The one value sql answers, as a string: nil if it answers NULL or no
