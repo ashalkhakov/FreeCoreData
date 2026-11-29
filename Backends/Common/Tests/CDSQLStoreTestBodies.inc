@@ -4201,12 +4201,70 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModel(void)
     return model;
 }
 
+/* The siblings' model and a new entity, Tag, its tags many to many with
+   the units (a join table, of an entity the store does not have yet), and
+   a bee's favourite tag (a new column, and its index, on a table it has). */
+static NSManagedObjectModel *CDSQLSiblingColumnsModelWithTags(void)
+{
+    NSManagedObjectModel *model = CDSQLSiblingColumnsModel();
+    NSEntityDescription *unit = [[model entitiesByName] objectForKey:@"Unit"];
+    NSEntityDescription *tag = [[NSEntityDescription alloc] init];
+    NSRelationshipDescription *tags = [[NSRelationshipDescription alloc] init];
+    NSRelationshipDescription *units = [[NSRelationshipDescription alloc] init];
+    NSAttributeDescription *label = [[NSAttributeDescription alloc] init];
+
+    [tag setName:@"Tag"];
+    [tag setManagedObjectClassName:@"NSManagedObject"];
+    [label setName:@"label"];
+    [label setAttributeType:NSStringAttributeType];
+    [label setOptional:YES];
+    [tags setName:@"tags"];
+    [tags setMinCount:0];
+    [tags setMaxCount:0];
+    [tags setOptional:YES];
+    [tags setDestinationEntity:tag];
+    [units setName:@"units"];
+    [units setMinCount:0];
+    [units setMaxCount:0];
+    [units setOptional:YES];
+    [units setDestinationEntity:unit];
+    [tags setInverseRelationship:units];
+    [units setInverseRelationship:tags];
+    NSEntityDescription *bee = [[model entitiesByName] objectForKey:@"Bee"];
+    NSRelationshipDescription *favourite = [[NSRelationshipDescription alloc] init];
+    NSRelationshipDescription *fans = [[NSRelationshipDescription alloc] init];
+    [favourite setName:@"favourite"];
+    [favourite setMinCount:0];
+    [favourite setMaxCount:1];
+    [favourite setOptional:YES];
+    [favourite setDestinationEntity:tag];
+    [fans setName:@"fans"];
+    [fans setMinCount:0];
+    [fans setMaxCount:0];
+    [fans setOptional:YES];
+    [fans setDestinationEntity:bee];
+    [favourite setInverseRelationship:fans];
+    [fans setInverseRelationship:favourite];
+    [bee setProperties:[[bee properties] arrayByAddingObject:favourite]];
+    [tag setProperties:@[ label, units, fans ]];
+    [unit setProperties:[[unit properties] arrayByAddingObject:tags]];
+    [model setEntities:[[model entities] arrayByAddingObject:tag]];
+    return model;
+}
+
 - (NSManagedObjectContext *)siblingColumnsContext
 {
+    return [self siblingColumnsContextOfModel:CDSQLSiblingColumnsModel() options:nil];
+}
+
+- (NSManagedObjectContext *)siblingColumnsContextOfModel:(NSManagedObjectModel *)model options:(NSDictionary *)extra
+{
     NSPersistentStoreCoordinator *coordinator =
-        [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:CDSQLSiblingColumnsModel()];
+        [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
     NSMutableDictionary *options = [self.storeOptions mutableCopy];
     NSError *error = nil;
+
+    [options addEntriesFromDictionary:extra ?: @{}];
 
     options[[self schemaNameOptionKey]] = [NSString stringWithFormat:@"%@_col", self.storeOptions[[self schemaNameOptionKey]]];
     XCTAssertNotNil([coordinator addPersistentStoreWithType:[self storeType] configuration:nil
@@ -4306,15 +4364,11 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModel(void)
     [self destroySiblingColumnsSchema];
 }
 
-/* A store made before siblings' properties had columns of their own - one
-   ZUNIT and one ZNOTE for all of them, an ordered to-many's order in
-   Z_FOK_<to-many> - gets them when it is opened, each with its own
-   entities' values. */
-- (void)testAStoreWithSiblingsSharingAColumnIsGivenTheirOwn
+/* The siblings' store made as one made before they had columns of their
+   own: one ZUNIT and one ZNOTE for all of them, an ordered to-many's order
+   in Z_FOK_<to-many>. */
+- (void)shareSiblingColumns
 {
-    [self destroySiblingColumnsSchema];
-    [self fillSiblingColumns];
-
     NSManagedObjectContext *context = [self siblingColumnsContext];
     id<CDSQLStoreCatalogue> store = (id)[[[context persistentStoreCoordinator] persistentStores] firstObject];
     for (NSString *sql in @[ @"UPDATE \"ZROOT\" SET \"ZUNIT\" = COALESCE(\"ZUNIT\", \"ZUNIT1\", \"ZUNIT2\"), \"ZNOTE\" = COALESCE(\"ZNOTE\", \"ZNOTE2\")",
@@ -4327,10 +4381,19 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModel(void)
         XCTAssertNotNil([store execute:sql parameters:nil error:&error], @"%@: %@", sql, error);
     }
     XCTAssertEqualObjects([self siblingColumn:@"ZUNIT1" ofEntity:@"Bee" inContext:context], @[ @"no column" ]);
-    context = nil;
-    store = nil;
+}
 
-    context = [self siblingColumnsContext];
+/* A store made before siblings' properties had columns of their own - one
+   ZUNIT and one ZNOTE for all of them, an ordered to-many's order in
+   Z_FOK_<to-many> - gets them when it is opened, each with its own
+   entities' values. */
+- (void)testAStoreWithSiblingsSharingAColumnIsGivenTheirOwn
+{
+    [self destroySiblingColumnsSchema];
+    [self fillSiblingColumns];
+    [self shareSiblingColumns];
+
+    NSManagedObjectContext *context = [self siblingColumnsContext];
     [self assertSiblingColumnsInContext:context label:@"upgraded"];
     XCTAssertEqualObjects([self siblingColumn:@"ZNOTE" ofEntity:@"Bee" inContext:context], (@[ @"-", @"-" ]));
 
@@ -4344,5 +4407,85 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModel(void)
         XCTAssertTrue([context save:&error], @"%@", error);
         XCTAssertEqualObjects([self siblingColumn:@"ZNOTE1" ofEntity:@"Bee" inContext:context], (@[ @"30", @"20" ]));
     }
+    [self destroySiblingColumnsSchema];
+}
+
+/* Such a store opened with a model that adds an entity, a many-to-many
+   to it and a new column, migrated in place: its columns are given first,
+   with no indexes, which the migration makes at its end along with the
+   new entity, its join table and the new column. (Indexing at the upgrade
+   indexed the new model's join table, Z_0..., of an entity with no Z_ENT
+   yet, and its new column, before the migration had made either.) */
+- (void)testAStoreWithSharedColumnsMigratesToANewManyToMany
+{
+    [self destroySiblingColumnsSchema];
+    [self fillSiblingColumns];
+    [self shareSiblingColumns];
+
+    NSManagedObjectContext *context = [self siblingColumnsContextOfModel:CDSQLSiblingColumnsModelWithTags()
+                                                                 options:@{ [self migrateSchemaOptionKey] : @YES }];
+    [self assertSiblingColumnsInContext:context label:@"migrated"];
+    NSArray *units = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Unit"] error:NULL];
+    XCTAssertEqual([units count], (NSUInteger)1);
+    NSManagedObject *tag = [NSEntityDescription insertNewObjectForEntityForName:@"Tag" inManagedObjectContext:context];
+    [tag setValue:@"spare" forKey:@"label"];
+    [tag setValue:[NSSet setWithArray:units] forKey:@"units"];
+    NSFetchRequest *bees = [NSFetchRequest fetchRequestWithEntityName:@"Bee"];
+    NSArray *found = [context executeFetchRequest:bees error:NULL];
+    XCTAssertEqual([found count], (NSUInteger)2);
+    [[found firstObject] setValue:tag forKey:@"favourite"];
+    NSError *error = nil;
+    XCTAssertTrue([context save:&error], @"%@", error);
+
+    context = [self siblingColumnsContextOfModel:CDSQLSiblingColumnsModelWithTags() options:nil];
+    units = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Unit"] error:NULL];
+    XCTAssertEqualObjects([[[[units firstObject] valueForKey:@"tags"] allObjects] valueForKey:@"label"], @[ @"spare" ]);
+    NSArray *tags = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Tag"] error:NULL];
+    XCTAssertEqual([[[tags firstObject] valueForKey:@"fans"] count], (NSUInteger)1);
+    [self destroySiblingColumnsSchema];
+}
+
+/* The names of the indexes on the units' foreign keys. */
+- (NSArray *)siblingUnitIndexesInContext:(NSManagedObjectContext *)context
+{
+    id<CDSQLStoreCatalogue> store = (id)[[[context persistentStoreCoordinator] persistentStores] firstObject];
+    NSError *error = nil;
+    id<CDSQLCatalogueRows> rows = [store execute:[store indexesInSchemaSQL] parameters:nil error:&error];
+    NSMutableArray *names = [NSMutableArray array];
+
+    XCTAssertNotNil(rows, @"%@", error);
+    for (NSUInteger row = 0; row < [rows rowCount]; row++) {
+        NSString *name = [[rows stringAtRow:row column:0] uppercaseString];
+        if ([name hasPrefix:@"ZROOT_ZUNIT"])
+            [names addObject:name];
+    }
+    return [names sortedArrayUsingSelector:@selector(compare:)];
+}
+
+/* Such a store opened with a newer model and no migration, which is
+   refused after its columns are given (on MySQL, where DDL commits, they
+   stay), then with its own: it has the indexes of those columns all the
+   same. */
+- (void)testAStoreUpgradedByAnOpenThatFailedIsIndexed
+{
+    [self destroySiblingColumnsSchema];
+    [self fillSiblingColumns];
+    NSArray *made = [self siblingUnitIndexesInContext:[self siblingColumnsContext]];
+    XCTAssertEqualObjects(made, (@[ @"ZROOT_ZUNIT1_INDEX", @"ZROOT_ZUNIT2_INDEX", @"ZROOT_ZUNIT_INDEX" ]));
+    [self shareSiblingColumns];
+
+    NSPersistentStoreCoordinator *coordinator =
+        [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:CDSQLSiblingColumnsModelWithTags()];
+    NSMutableDictionary *options = [self.storeOptions mutableCopy];
+    NSError *error = nil;
+
+    options[[self schemaNameOptionKey]] = [NSString stringWithFormat:@"%@_col", self.storeOptions[[self schemaNameOptionKey]]];
+    XCTAssertNil([coordinator addPersistentStoreWithType:[self storeType] configuration:nil URL:self.storeURL options:options error:&error]);
+    XCTAssertEqual([error code], (NSInteger)NSPersistentStoreIncompatibleVersionHashError, @"%@", error);
+    coordinator = nil;
+
+    NSManagedObjectContext *context = [self siblingColumnsContext];
+    [self assertSiblingColumnsInContext:context label:@"upgraded"];
+    XCTAssertEqualObjects([self siblingUnitIndexesInContext:context], made);
     [self destroySiblingColumnsSchema];
 }

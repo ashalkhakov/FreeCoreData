@@ -1769,7 +1769,7 @@ static NSString *externalReferenceName(NSData *stored){
      return NO;
     }
 
-    if(![self _upgradeColumnNamesWithError:error]){
+    if(![self _upgradeColumnNamesOfStoreWithMetadata:metadata error:error]){
      [self command:@"ROLLBACK" parameters:nil error:NULL];
      [self releaseCreationLock];
      return NO;
@@ -5638,7 +5638,7 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
    return [self expression:column castToColumnType:[spec objectForKey:@"type"]];
 }
 
--(BOOL)_upgradeColumnNamesWithError:(NSError **)error {
+-(BOOL)_upgradeColumnNamesOfStoreWithMetadata:(NSDictionary *)metadata error:(NSError **)error {
    NSArray *entities=[self _storeEntities];
    BOOL     upgraded=NO;
 
@@ -5699,7 +5699,23 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
      }
    }
 
-   return !upgraded || [self _createIndexesForEntities:entities error:error];
+   /* A store to be migrated after this is left to the migration, which
+      makes its indexes at its end, for the model it migrates to: an entity
+      new in that model has no Z_ENT yet here, nor its table, its join
+      tables or its new columns.  Any other store the model matches is
+      given the indexes it lacks, whether or not this open upgraded it: on
+      MySQL the columns an earlier open added stay when that open fails
+      after, since DDL commits there, and no later open would upgrade
+      them, nor index them, again.  A store with no version hashes is
+      indexed only when upgraded, as before: nothing says the model
+      matches it.  The metadata is the one read from the store: on macOS
+      [self metadata] does not give back the version hashes just set, and
+      the store would never be found to need migrating here. */
+   if([self _needsMigrationForMetadata:metadata])
+    return YES;
+   if(!upgraded && [metadata objectForKey:NSStoreModelVersionHashesKey]==nil)
+    return YES;
+   return [self _createIndexesForEntities:entities error:error];
 }
 
 /* The one value sql answers, as a string: nil if it answers NULL or no
