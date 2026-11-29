@@ -4410,12 +4410,12 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModelWithTags(void)
     [self destroySiblingColumnsSchema];
 }
 
-/* Such a store opened with a model that adds an entity and a many-to-many
-   to it, migrated in place: the columns given first, indexed only for
-   then the new entity, its join table, the bee's new column and their
-   indexes. (The columns' indexes were made for the model it migrates to
-   before it was migrated: a join table Z_0... of an entity with no Z_ENT
-   yet, a column not yet added.) */
+/* Such a store opened with a model that adds an entity, a many-to-many
+   to it and a new column, migrated in place: its columns are given first,
+   with no indexes, which the migration makes at its end along with the
+   new entity, its join table and the new column. (Indexing at the upgrade
+   indexed the new model's join table, Z_0..., of an entity with no Z_ENT
+   yet, and its new column, before the migration had made either.) */
 - (void)testAStoreWithSharedColumnsMigratesToANewManyToMany
 {
     [self destroySiblingColumnsSchema];
@@ -4442,5 +4442,50 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModelWithTags(void)
     XCTAssertEqualObjects([[[[units firstObject] valueForKey:@"tags"] allObjects] valueForKey:@"label"], @[ @"spare" ]);
     NSArray *tags = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Tag"] error:NULL];
     XCTAssertEqual([[[tags firstObject] valueForKey:@"fans"] count], (NSUInteger)1);
+    [self destroySiblingColumnsSchema];
+}
+
+/* The names of the indexes on the units' foreign keys. */
+- (NSArray *)siblingUnitIndexesInContext:(NSManagedObjectContext *)context
+{
+    id<CDSQLStoreCatalogue> store = (id)[[[context persistentStoreCoordinator] persistentStores] firstObject];
+    NSError *error = nil;
+    id<CDSQLCatalogueRows> rows = [store execute:[store indexesInSchemaSQL] parameters:nil error:&error];
+    NSMutableArray *names = [NSMutableArray array];
+
+    XCTAssertNotNil(rows, @"%@", error);
+    for (NSUInteger row = 0; row < [rows rowCount]; row++) {
+        NSString *name = [[rows stringAtRow:row column:0] uppercaseString];
+        if ([name hasPrefix:@"ZROOT_ZUNIT"])
+            [names addObject:name];
+    }
+    return [names sortedArrayUsingSelector:@selector(compare:)];
+}
+
+/* Such a store opened with a newer model and no migration, which is
+   refused after its columns are given (on MySQL, where DDL commits, they
+   stay), then with its own: it has the indexes of those columns all the
+   same. */
+- (void)testAStoreUpgradedByAnOpenThatFailedIsIndexed
+{
+    [self destroySiblingColumnsSchema];
+    [self fillSiblingColumns];
+    NSArray *made = [self siblingUnitIndexesInContext:[self siblingColumnsContext]];
+    XCTAssertEqualObjects(made, (@[ @"ZROOT_ZUNIT1_INDEX", @"ZROOT_ZUNIT2_INDEX", @"ZROOT_ZUNIT_INDEX" ]));
+    [self shareSiblingColumns];
+
+    NSPersistentStoreCoordinator *coordinator =
+        [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:CDSQLSiblingColumnsModelWithTags()];
+    NSMutableDictionary *options = [self.storeOptions mutableCopy];
+    NSError *error = nil;
+
+    options[[self schemaNameOptionKey]] = [NSString stringWithFormat:@"%@_col", self.storeOptions[[self schemaNameOptionKey]]];
+    XCTAssertNil([coordinator addPersistentStoreWithType:[self storeType] configuration:nil URL:self.storeURL options:options error:&error]);
+    XCTAssertEqual([error code], (NSInteger)NSPersistentStoreIncompatibleVersionHashError, @"%@", error);
+    coordinator = nil;
+
+    NSManagedObjectContext *context = [self siblingColumnsContext];
+    [self assertSiblingColumnsInContext:context label:@"upgraded"];
+    XCTAssertEqualObjects([self siblingUnitIndexesInContext:context], made);
     [self destroySiblingColumnsSchema];
 }
