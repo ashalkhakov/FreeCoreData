@@ -250,6 +250,39 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [[NSNotificationCenter defaultCenter] removeObserver:observer];
 }
 
+/* An object changed, then deleted: a rollback tells of it as inserted
+   again, not as updated too, as on Apple. */
+- (void)testRollbackOfAChangedObjectDeletedTellsOfItAsInserted
+{
+    NSManagedObjectContext *ctx = [self contextWithNoteEntity];
+    NSManagedObject *note = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:ctx];
+    [note setValue:@"saved" forKey:@"text"];
+    NSError *error = nil;
+    XCTAssertTrue([ctx save:&error], @"%@", error);
+    [ctx processPendingChanges];
+    [note setValue:@"changed" forKey:@"text"];
+    [ctx processPendingChanges];
+    [ctx deleteObject:note];
+
+    NSMutableArray *notes = [NSMutableArray array];
+    id observer = [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSManagedObjectContextObjectsDidChangeNotification
+        object:ctx queue:nil usingBlock:^(NSNotification *n) {
+            [notes addObject:[n userInfo]];
+        }];
+    [ctx rollback];
+    [[NSNotificationCenter defaultCenter] removeObserver:observer];
+
+    XCTAssertGreaterThanOrEqual([notes count], (NSUInteger)2);
+    if ([notes count] < 2) return;
+    XCTAssertEqualObjects([[notes firstObject] objectForKey:NSDeletedObjectsKey], [NSSet setWithObject:note]);
+    NSDictionary *undone = [notes objectAtIndex:1];
+    XCTAssertEqualObjects([undone objectForKey:NSInsertedObjectsKey], [NSSet setWithObject:note]);
+    XCTAssertEqual([[undone objectForKey:NSUpdatedObjectsKey] count], (NSUInteger)0, @"%@", undone);
+    XCTAssertEqual([[undone objectForKey:NSDeletedObjectsKey] count], (NSUInteger)0, @"%@", undone);
+    XCTAssertEqualObjects([note valueForKey:@"text"], @"saved");
+}
+
 /* A merge is told of at once, as on Apple: one objects-did-change
    notification posted before the merge returns, with the merge's
    insertions, deletions and refreshes and whatever the context had
