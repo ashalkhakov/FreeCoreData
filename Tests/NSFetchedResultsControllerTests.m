@@ -415,4 +415,25 @@ static NSIndexPath *IndexPathForRowInSection(NSUInteger row, NSUInteger section)
     XCTAssertEqual([[controller fetchedObjects] count], (NSUInteger)1);
 }
 
+
+/* A rollback is followed, as on Apple: what was inserted since the save
+   goes, what was deleted comes back, and what was changed is back in its
+   saved place. */
+- (void)testARollbackIsFollowed
+{
+    NSManagedObject *bob = [self insertEmployeeNamed:@"Bob" team:@"A" salary:1];
+    [self insertEmployeeNamed:@"Cat" team:@"A" salary:1];
+    NSManagedObject *dan = [self insertEmployeeNamed:@"Dan" team:@"A" salary:1];
+    NSFetchedResultsController *controller = [self controllerWithSections:NO predicate:nil];
+
+    [bob setValue:@"Zed" forKey:@"name"];
+    [self.ctx deleteObject:dan];
+    [self insertEmployeeNamed:@"Ann" team:@"A" salary:1];
+    [self.ctx processPendingChanges];
+    XCTAssertEqualObjects([[controller fetchedObjects] valueForKey:@"name"], (@[ @"Ann", @"Cat", @"Zed" ]));
+
+    [self.ctx rollback];
+    [self.ctx processPendingChanges];
+    XCTAssertEqualObjects([[controller fetchedObjects] valueForKey:@"name"], (@[ @"Bob", @"Cat", @"Dan" ]));
+}
 @end
