@@ -617,6 +617,15 @@ static char CDContextQueueSpecificKey;
 
 
 -(void)rollback {
+   NSSet *undoneInsertions,*undoneDeletions,*reverted;
+
+   /* As Apple's does: what was pending is told first, as processing it
+      would, so that the rollback is told of against it. */
+   [self processPendingChanges];
+   undoneInsertions=[self insertedObjects];
+   undoneDeletions=[self deletedObjects];
+   reverted=[self updatedObjects];
+
    /* Apple documents -rollback as removing EVERYTHING from the undo
       stack (removeAllActions, which also clears the automatic event
       group held open between run loop turns). */
@@ -639,6 +648,24 @@ static char CDContextQueueSpecificKey;
    [_deletionsToPropagate removeAllObjects];
    [_mergedDeletions removeAllObjects];
    [self _discardPendingChangeNotifications];
+
+   /* What it undid, as Apple's tells it: the objects it inserted as
+      deleted, those it deleted as inserted (registered again), those it
+      changed as updated (as saved again).  An array controller showing
+      the context's objects drops what was inserted on it. */
+   if([undoneInsertions count]>0 || [undoneDeletions count]>0 || [reverted count]>0){
+    NSMutableDictionary *userInfo=[NSMutableDictionary dictionary];
+
+    if([undoneInsertions count]>0)
+     [userInfo setObject:undoneInsertions forKey:NSDeletedObjectsKey];
+    if([undoneDeletions count]>0)
+     [userInfo setObject:undoneDeletions forKey:NSInsertedObjectsKey];
+    if([reverted count]>0)
+     [userInfo setObject:reverted forKey:NSUpdatedObjectsKey];
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification
+                                                        object:self
+                                                      userInfo:userInfo];
+   }
 }
 
 -(NSAtomicStoreCacheNode *)_cacheNodeForObjectID:(NSManagedObjectID *)objectID {

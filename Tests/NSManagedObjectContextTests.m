@@ -192,6 +192,64 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [[NSNotificationCenter defaultCenter] removeObserver:observer];
 }
 
+/* A rollback is told of, as on Apple: what was pending is posted first,
+   as processing it would; then what the rollback undid - the objects it
+   inserted and now has not as deleted, those it deleted and has again as
+   inserted, those it changed and has as saved as updated. (Apple's posts
+   the second twice.) An array controller showing the context's objects
+   drops what was inserted on it. */
+- (void)testRollbackPostsWhatItUndid
+{
+    NSManagedObjectContext *ctx = [self contextWithNoteEntity];
+    NSManagedObject *kept = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:ctx];
+    [kept setValue:@"kept" forKey:@"text"];
+    NSManagedObject *gone = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:ctx];
+    [gone setValue:@"gone" forKey:@"text"];
+    NSError *error = nil;
+    XCTAssertTrue([ctx save:&error], @"%@", error);
+    [ctx processPendingChanges];
+
+    [kept setValue:@"changed" forKey:@"text"];
+    [ctx deleteObject:gone];
+    NSManagedObject *fresh = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:ctx];
+    [fresh setValue:@"fresh" forKey:@"text"];
+
+    NSMutableArray *notes = [NSMutableArray array];
+    id observer = [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSManagedObjectContextObjectsDidChangeNotification
+        object:ctx queue:nil usingBlock:^(NSNotification *note) {
+            [notes addObject:[note userInfo]];
+        }];
+    [ctx rollback];
+    [[NSNotificationCenter defaultCenter] removeObserver:observer];
+
+    XCTAssertGreaterThanOrEqual([notes count], (NSUInteger)2);
+    if ([notes count] < 2) return;
+    NSDictionary *pending = [notes firstObject];
+    XCTAssertEqualObjects([pending objectForKey:NSInsertedObjectsKey], [NSSet setWithObject:fresh]);
+    XCTAssertEqualObjects([pending objectForKey:NSDeletedObjectsKey], [NSSet setWithObject:gone]);
+    XCTAssertEqualObjects([pending objectForKey:NSUpdatedObjectsKey], [NSSet setWithObject:kept]);
+    NSDictionary *undone = [notes objectAtIndex:1];
+    XCTAssertEqualObjects([undone objectForKey:NSDeletedObjectsKey], [NSSet setWithObject:fresh]);
+    XCTAssertEqualObjects([undone objectForKey:NSInsertedObjectsKey], [NSSet setWithObject:gone]);
+    XCTAssertEqualObjects([undone objectForKey:NSUpdatedObjectsKey], [NSSet setWithObject:kept]);
+    XCTAssertEqualObjects([kept valueForKey:@"text"], @"kept");
+    XCTAssertFalse([ctx hasChanges]);
+    XCTAssertFalse([[ctx registeredObjects] containsObject:fresh]);
+
+    /* Nothing more at the end of the event; a rollback of nothing posts nothing. */
+    [notes removeAllObjects];
+    observer = [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSManagedObjectContextObjectsDidChangeNotification
+        object:ctx queue:nil usingBlock:^(NSNotification *note) {
+            [notes addObject:[note userInfo]];
+        }];
+    [ctx processPendingChanges];
+    [ctx rollback];
+    XCTAssertEqual([notes count], (NSUInteger)0, @"%@", notes);
+    [[NSNotificationCenter defaultCenter] removeObserver:observer];
+}
+
 /* A merge is told of at once, as on Apple: one objects-did-change
    notification posted before the merge returns, with the merge's
    insertions, deletions and refreshes and whatever the context had
