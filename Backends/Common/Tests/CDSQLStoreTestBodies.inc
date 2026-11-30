@@ -1590,6 +1590,24 @@ static NSManagedObjectModel *CDMigrationModel(BOOL second)
         [added setAttributeType:NSStringAttributeType];
         [added setOptional:YES];
         [properties addObject:added];
+
+        /* New in v2 with a default each: the rows there take it. */
+        NSAttributeDescription *flagged = [[NSAttributeDescription alloc] init];
+        [flagged setName:@"flagged"];
+        [flagged setAttributeType:NSBooleanAttributeType];
+        [flagged setOptional:YES];
+        [flagged setDefaultValue:@NO];
+        NSAttributeDescription *priority = [[NSAttributeDescription alloc] init];
+        [priority setName:@"priority"];
+        [priority setAttributeType:NSInteger32AttributeType];
+        [priority setOptional:YES];
+        [priority setDefaultValue:@3];
+        NSAttributeDescription *state = [[NSAttributeDescription alloc] init];
+        [state setName:@"state"];
+        [state setAttributeType:NSStringAttributeType];
+        [state setOptional:YES];
+        [state setDefaultValue:@"Draft"];
+        [properties addObjectsFromArray:@[ flagged, priority, state ]];
     }
 
     [note setProperties:properties];
@@ -1901,6 +1919,11 @@ static NSManagedObjectModel *CDRepointModel(BOOL repointed)
     XCTAssertEqualObjects([migrated valueForKey:@"text"], @"remember", @"an untouched attribute should survive");
     XCTAssertEqualObjects([migrated valueForKey:@"tally"], @7, @"a renamed attribute should keep its value");
     XCTAssertNil([migrated valueForKey:@"added"], @"a new attribute starts empty");
+    /* As Apple's lightweight migration gives a row there already: a new
+       attribute's default value. */
+    XCTAssertEqualObjects([migrated valueForKey:@"flagged"], @NO, @"a new Boolean of default NO");
+    XCTAssertEqualObjects([migrated valueForKey:@"priority"], @3, @"a new integer of default 3");
+    XCTAssertEqualObjects([migrated valueForKey:@"state"], @"Draft", @"a new string of default Draft");
 
     /* The new entity works, which means its table and bookkeeping row are
        both there. */
