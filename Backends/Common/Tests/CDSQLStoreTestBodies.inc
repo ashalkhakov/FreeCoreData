@@ -1590,6 +1590,24 @@ static NSManagedObjectModel *CDMigrationModel(BOOL second)
         [added setAttributeType:NSStringAttributeType];
         [added setOptional:YES];
         [properties addObject:added];
+
+        /* New in v2 with a default each: the rows there take it. */
+        NSAttributeDescription *flagged = [[NSAttributeDescription alloc] init];
+        [flagged setName:@"flagged"];
+        [flagged setAttributeType:NSBooleanAttributeType];
+        [flagged setOptional:YES];
+        [flagged setDefaultValue:@NO];
+        NSAttributeDescription *priority = [[NSAttributeDescription alloc] init];
+        [priority setName:@"priority"];
+        [priority setAttributeType:NSInteger32AttributeType];
+        [priority setOptional:YES];
+        [priority setDefaultValue:@3];
+        NSAttributeDescription *state = [[NSAttributeDescription alloc] init];
+        [state setName:@"state"];
+        [state setAttributeType:NSStringAttributeType];
+        [state setOptional:YES];
+        [state setDefaultValue:@"Draft"];
+        [properties addObjectsFromArray:@[ flagged, priority, state ]];
     }
 
     [note setProperties:properties];
@@ -1901,6 +1919,11 @@ static NSManagedObjectModel *CDRepointModel(BOOL repointed)
     XCTAssertEqualObjects([migrated valueForKey:@"text"], @"remember", @"an untouched attribute should survive");
     XCTAssertEqualObjects([migrated valueForKey:@"tally"], @7, @"a renamed attribute should keep its value");
     XCTAssertNil([migrated valueForKey:@"added"], @"a new attribute starts empty");
+    /* As Apple's lightweight migration gives a row there already: a new
+       attribute's default value. */
+    XCTAssertEqualObjects([migrated valueForKey:@"flagged"], @NO, @"a new Boolean of default NO");
+    XCTAssertEqualObjects([migrated valueForKey:@"priority"], @3, @"a new integer of default 3");
+    XCTAssertEqualObjects([migrated valueForKey:@"state"], @"Draft", @"a new string of default Draft");
 
     /* The new entity works, which means its table and bookkeeping row are
        both there. */
@@ -1959,6 +1982,87 @@ static NSManagedObjectModel *CDRepointModel(BOOL repointed)
    from another root, the join rows of a many-to-many, a to-one from one of
    them to the other.  Every object is kept once, related as it was, and a
    new one of the hierarchy saves. */
+/* Item, its subentities Gadget and Widget; v2 gives Item a Boolean of
+   default YES, which all three have, and Gadget alone an integer of
+   default 5. */
+static NSManagedObjectModel *CDDefaultsModel(BOOL second)
+{
+    NSAttributeDescription *name = [[NSAttributeDescription alloc] init];
+    [name setName:@"name"];
+    [name setAttributeType:NSStringAttributeType];
+    [name setOptional:YES];
+    NSMutableArray *itemProperties = [NSMutableArray arrayWithObject:name];
+    NSMutableArray *gadgetProperties = [NSMutableArray array];
+
+    if (second) {
+        NSAttributeDescription *flagged = [[NSAttributeDescription alloc] init];
+        [flagged setName:@"flagged"];
+        [flagged setAttributeType:NSBooleanAttributeType];
+        [flagged setOptional:YES];
+        [flagged setDefaultValue:@YES];
+        [itemProperties addObject:flagged];
+        NSAttributeDescription *level = [[NSAttributeDescription alloc] init];
+        [level setName:@"level"];
+        [level setAttributeType:NSInteger16AttributeType];
+        [level setOptional:YES];
+        [level setDefaultValue:@5];
+        [gadgetProperties addObject:level];
+    }
+
+    NSEntityDescription *item = [[NSEntityDescription alloc] init];
+    NSEntityDescription *gadget = [[NSEntityDescription alloc] init];
+    NSEntityDescription *widget = [[NSEntityDescription alloc] init];
+    [item setName:@"Item"];
+    [item setManagedObjectClassName:@"NSManagedObject"];
+    [item setProperties:itemProperties];
+    [gadget setName:@"Gadget"];
+    [gadget setManagedObjectClassName:@"NSManagedObject"];
+    [gadget setProperties:gadgetProperties];
+    [widget setName:@"Widget"];
+    [widget setManagedObjectClassName:@"NSManagedObject"];
+    [item setSubentities:@[ gadget, widget ]];
+
+    NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+    [model setEntities:@[ item, gadget, widget ]];
+    return model;
+}
+
+/* A new attribute's default is given to the rows of its entity and its
+   subentities, and only theirs: a sibling without the attribute keeps
+   NULL in its column. */
+- (void)testANewAttributesDefaultReachesItsSubentitiesRows
+{
+    if (![self databaseAvailable]) return;
+    [self destroyMigrationSchema];
+
+    NSError *error = nil;
+    NSManagedObjectContext *first = [self contextForMigrationModel:CDDefaultsModel(NO) options:@{} error:&error];
+    XCTAssertNotNil(first, @"could not create the v1 store: %@", error);
+    for (NSString *entity in @[ @"Item", @"Gadget", @"Widget" ])
+        CDRegroupInsert(first, entity, @"name", [entity lowercaseString]);
+    XCTAssertTrue([first save:&error], @"save failed: %@", error);
+    first = nil;
+
+    NSManagedObjectContext *second =
+        [self contextForMigrationModel:CDDefaultsModel(YES)
+                               options:@{ [self migrateSchemaOptionKey] : @YES,
+                                          NSIgnorePersistentStoreVersioningOption : @YES }
+                                 error:&error];
+    XCTAssertNotNil(second, @"migration failed: %@", error);
+    if (second) {
+        for (NSString *entity in @[ @"Item", @"Gadget", @"Widget" ])
+            XCTAssertEqualObjects([CDRegroupNamed(second, entity, @"name", [entity lowercaseString]) valueForKey:@"flagged"], @YES, @"%@", entity);
+        XCTAssertEqualObjects([CDRegroupNamed(second, @"Gadget", @"name", @"gadget") valueForKey:@"level"], @5);
+
+        id<CDSQLStoreCatalogue> store = (id)[[[second persistentStoreCoordinator] persistentStores] firstObject];
+        id<CDSQLCatalogueRows> rows = [store execute:@"SELECT \"ZLEVEL\" FROM \"ZITEM\" WHERE \"ZNAME\" = $1" parameters:@[ @"widget" ] error:&error];
+        XCTAssertEqual([rows rowCount], (NSUInteger)1, @"%@", error);
+        if ([rows rowCount] == 1)
+            XCTAssertTrue([rows isNullAtRow:0 column:0], @"the widget, which has no level, has one: %@", [rows stringAtRow:0 column:0]);
+    }
+    [self destroyMigrationSchema];
+}
+
 - (void)testRootsGivenAParentWithRowsAreRenumbered
 {
     if (![self databaseAvailable]) return;

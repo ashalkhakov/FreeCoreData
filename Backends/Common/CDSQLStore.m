@@ -5554,10 +5554,13 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
    /* The old column name of a property that was renamed, so that its data
       can be carried across rather than dropped and re-added. */
    NSMutableDictionary *renamedFrom=[NSMutableDictionary dictionary];
+   NSMutableDictionary *propertyOfColumn=[NSMutableDictionary dictionary];
 
    for(NSArray *entry in [columnsOfTable(entity) objectForKey:@"list"]){
     NSPropertyDescription *property=[entry objectAtIndex:1];
     NSString              *oldName=[property renamingIdentifier];
+
+    [propertyOfColumn setObject:property forKey:[entry objectAtIndex:0]];
 
     if(oldName!=nil && ![oldName isEqualToString:[property name]])
      [renamedFrom setObject:columnNameForProperty(oldName) forKey:[entry objectAtIndex:0]];
@@ -5586,6 +5589,25 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
      else {
       if(![self _command:[NSString stringWithFormat:@"ALTER TABLE %@ ADD COLUMN %@",quoted(table),[self columnDefinitionFromSpec:spec]] parameters:nil error:error])
        return NO;
+
+      /* As Apple's lightweight migration does: the rows there already get
+         the new attribute's default value. */
+      NSPropertyDescription *property=[propertyOfColumn objectForKey:name];
+      id                     value=[property isKindOfClass:[NSAttributeDescription class]]?[(NSAttributeDescription *)property defaultValue]:nil;
+
+      if(value!=nil && generatedFrom==nil){
+       NSMutableArray *entityIDs=[NSMutableArray array];
+
+       [self _collectEntityIDsOfEntity:declaringEntity([property entity],[property name]) into:entityIDs];
+       if([entityIDs count]>0){
+        NSMutableArray *bindings=[NSMutableArray array];
+        NSString       *placeholder=placeholderForBinding(bindings,property,value);
+
+        if(![self _command:[NSString stringWithFormat:@"UPDATE %@ SET %@ = %@ WHERE \"Z_ENT\" IN (%@)",quoted(table),quoted(name),placeholder,[entityIDs componentsJoinedByString:@", "]]
+                parameters:bindings error:error])
+         return NO;
+       }
+      }
       continue;
      }
     }
