@@ -721,6 +721,36 @@ static NSArray *InheritanceEntities(void)
                           ([NSSet setWithObjects:@"name", @"title", @"department", nil]), @"a superentity is unchanged");
 }
 
+- (void)testPropertiesByNameAreTheSameOnceTheModelIsInUse
+{
+    /* The dictionaries answer alike before the model is attached to a
+       coordinator and after, inherited properties included, however
+       often they are asked. */
+    NSArray *entities = InheritanceEntities();
+    NSEntityDescription *manager = entities[1];
+    NSDictionary *(^kinds)(NSDictionary *) = ^NSDictionary *(NSDictionary *byName) {
+        NSMutableDictionary *result = [NSMutableDictionary dictionary];
+        for (NSString *name in byName)
+            result[name] = [byName[name] isKindOfClass:[NSRelationshipDescription class]] ? @"relationship" : @"attribute";
+        return result;
+    };
+    NSDictionary *properties = kinds([manager propertiesByName]);
+    NSDictionary *attributes = kinds([manager attributesByName]);
+    NSDictionary *relationships = kinds([manager relationshipsByName]);
+    XCTAssertEqualObjects([NSSet setWithArray:[properties allKeys]], ([NSSet setWithObjects:@"budget", @"title", @"name", @"department", nil]));
+    XCTAssertEqualObjects([NSSet setWithArray:[attributes allKeys]], ([NSSet setWithObjects:@"budget", @"title", @"name", nil]));
+    XCTAssertEqualObjects([NSSet setWithArray:[relationships allKeys]], [NSSet setWithObject:@"department"]);
+
+    NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:entities[3]];
+    NSError *error = nil;
+    XCTAssertNotNil([coordinator addPersistentStoreWithType:NSInMemoryStoreType configuration:nil URL:nil options:nil error:&error], @"%@", error);
+    for (int asked = 0; asked < 2; asked++) {
+        XCTAssertEqualObjects(kinds([manager propertiesByName]), properties);
+        XCTAssertEqualObjects(kinds([manager attributesByName]), attributes);
+        XCTAssertEqualObjects(kinds([manager relationshipsByName]), relationships);
+    }
+}
+
 - (void)testIsKindOfEntity
 {
     NSArray *entities = InheritanceEntities();

@@ -435,6 +435,36 @@ static void wrapRelationshipSetter(Method setter,NSString *propertyName){
 -(void)_setInstantiated {
     _hasBeenInstantiated = YES;
     [self _installPropertyAccessors];
+    /* Once: a model attached to another coordinator is the same model. */
+    if(_cachedPropertiesByName==nil)
+     [self _cachePropertiesByName];
+}
+
+/* -propertiesByName, -attributesByName and -relationshipsByName, kept once
+   the entity is in use (made anew on every call until then): a read asks
+   them for every row. */
+-(void)_cachePropertiesByName {
+    /* Autoreleased, not released: a caller may be holding one it was
+       given, unretained, as it could when each call made a new one. */
+    [_cachedPropertiesByName autorelease];
+    _cachedPropertiesByName=nil;
+    [_cachedAttributesByName autorelease];
+    _cachedAttributesByName=nil;
+    [_cachedRelationshipsByName autorelease];
+    _cachedRelationshipsByName=nil;
+    if(!_hasBeenInstantiated)
+     return;
+    _cachedPropertiesByName=[[self _propertiesByNameIncludingInherited] copy];
+    _cachedAttributesByName=[[self _propertiesByNameOfClass:[NSAttributeDescription class]] copy];
+    _cachedRelationshipsByName=[[self _propertiesByNameOfClass:[NSRelationshipDescription class]] copy];
+}
+
+/* A property renamed: this entity's and its subentities' (which inherit
+   it) made again. */
+-(void)_forgetPropertiesByName {
+    [self _cachePropertiesByName];
+    for(NSEntityDescription *subentity in [_subentities allValues])
+     [subentity _forgetPropertiesByName];
 }
 
 
@@ -509,17 +539,21 @@ static void appendPropertyNameCandidates(NSMutableArray *candidates,NSString *se
 
 -(NSPropertyDescription *)_propertyForSelector:(SEL) selector {
    id keyObject=keyObjectForSelector(selector);
-   NSString *selectorName=NSStringFromSelector(selector);
-   NSMutableArray *candidates=[NSMutableArray array];
+   NSMutableArray *candidates=nil;
    NSEntityDescription *entity;
-
-   appendPropertyNameCandidates(candidates,selectorName);
 
    for(entity = self; entity; entity = [entity superentity]) {
     NSPropertyDescription *result= [entity->_selectorPropertyMap objectForKey:keyObject];
     
 	if(result)
      return result;
+
+    /* The names to try, made only when a map misses: every -valueForKey:
+       comes here, and a read of many rows asks the same few. */
+    if(candidates==nil){
+     candidates=[NSMutableArray array];
+     appendPropertyNameCandidates(candidates,NSStringFromSelector(selector));
+    }
 
     /* Name-based resolution: the map above keys selectors by pointer,
        which misses when the dispatched selector is a typed one (the ng
@@ -529,8 +563,13 @@ static void appendPropertyNameCandidates(NSMutableArray *candidates,NSString *se
     for(NSString *candidate in candidates){
      result=[entity->_propertiesByName objectForKey:candidate];
 
-     if(result)
+     if(result){
+      /* Found by name: remembered under the selector, once the entity is
+         in use and its properties can no longer change. */
+      if(_hasBeenInstantiated && _selectorPropertyMap!=nil)
+       [_selectorPropertyMap setObject:result forKey:keyObject];
       return result;
+     }
     }
    }
    return nil;
@@ -709,6 +748,7 @@ static void appendPropertyNameCandidates(NSMutableArray *candidates,NSString *se
     [_propertiesByName removeObjectForKey:oldName];
    if([property name]!=nil)
     [_propertiesByName setObject:property forKey:[property name]];
+   [self _forgetPropertiesByName];
 }
 
 
@@ -755,11 +795,14 @@ static void appendPropertyNameCandidates(NSMutableArray *candidates,NSString *se
 }
 
 
--(NSDictionary *)attributesByName {
+-(NSDictionary *)_propertiesByNameOfClass:(Class)kind {
    NSMutableDictionary *result=[NSMutableDictionary dictionary];
-   
-   for(NSPropertyDescription *check in [[self propertiesByName] allValues]){
-    if([check isKindOfClass:[NSAttributeDescription class]]){
+   NSDictionary *all=[self propertiesByName];
+
+   for(NSString *name in all){
+    NSPropertyDescription *check=[all objectForKey:name];
+
+    if([check isKindOfClass:kind]){
      [result setObject:check forKey:[check name]];
     }
    }
@@ -768,10 +811,24 @@ static void appendPropertyNameCandidates(NSMutableArray *candidates,NSString *se
 }
 
 
+-(NSDictionary *)attributesByName {
+   if(_cachedAttributesByName!=nil)
+    return _cachedAttributesByName;
+   return [self _propertiesByNameOfClass:[NSAttributeDescription class]];
+}
+
+
+-(NSDictionary *)propertiesByName {
+   if(_cachedPropertiesByName!=nil)
+    return _cachedPropertiesByName;
+   return [self _propertiesByNameIncludingInherited];
+}
+
+
 /* Apple includes inherited properties: an entity's propertiesByName covers
    its own properties plus those of every superentity (a subentity's own
    property shadows a same-named inherited one). */
--(NSDictionary *)propertiesByName {
+-(NSDictionary *)_propertiesByNameIncludingInherited {
    if(_superentity==nil)
     return _propertiesByName;
 
@@ -790,15 +847,9 @@ static void appendPropertyNameCandidates(NSMutableArray *candidates,NSString *se
 
 
 -(NSDictionary *)relationshipsByName {
-   NSMutableDictionary *result=[NSMutableDictionary dictionary];
-   
-   for(NSPropertyDescription *check in [[self propertiesByName] allValues]){
-    if([check isKindOfClass:[NSRelationshipDescription class]]){
-     [result setObject:check forKey:[check name]];
-    }
-   }
-      
-   return result;
+   if(_cachedRelationshipsByName!=nil)
+    return _cachedRelationshipsByName;
+   return [self _propertiesByNameOfClass:[NSRelationshipDescription class]];
 }
 
 

@@ -32,6 +32,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSArray *_uniquenessConstraints;
     NSArray *_compoundIndexes;
     NSArray *_indexes;
+    /* -propertiesByName, -attributesByName and -relationshipsByName, made
+       once the entity is in use (-_setInstantiated); nil before. */
+    NSDictionary *_cachedPropertiesByName;
+    NSDictionary *_cachedAttributesByName;
+    NSDictionary *_cachedRelationshipsByName;
     BOOL _isAbstract;
     BOOL _hasBeenInstantiated;
 }
