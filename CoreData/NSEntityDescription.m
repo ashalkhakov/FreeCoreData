@@ -435,18 +435,22 @@ static void wrapRelationshipSetter(Method setter,NSString *propertyName){
 -(void)_setInstantiated {
     _hasBeenInstantiated = YES;
     [self _installPropertyAccessors];
-    [self _cachePropertiesByName];
+    /* Once: a model attached to another coordinator is the same model. */
+    if(_cachedPropertiesByName==nil)
+     [self _cachePropertiesByName];
 }
 
 /* -propertiesByName, -attributesByName and -relationshipsByName, kept once
    the entity is in use (made anew on every call until then): a read asks
    them for every row. */
 -(void)_cachePropertiesByName {
-    [_cachedPropertiesByName release];
+    /* Autoreleased, not released: a caller may be holding one it was
+       given, unretained, as it could when each call made a new one. */
+    [_cachedPropertiesByName autorelease];
     _cachedPropertiesByName=nil;
-    [_cachedAttributesByName release];
+    [_cachedAttributesByName autorelease];
     _cachedAttributesByName=nil;
-    [_cachedRelationshipsByName release];
+    [_cachedRelationshipsByName autorelease];
     _cachedRelationshipsByName=nil;
     if(!_hasBeenInstantiated)
      return;
