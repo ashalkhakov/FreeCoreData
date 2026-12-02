@@ -492,6 +492,39 @@ static NSArray *InverseTestNames(id objects)
     }
 }
 
+- (void)testAToOneSetToWhatItIsChangesNothingOfItsOwner
+{
+    /* Apple: a product's category set to the category it has (as a pop-up
+       sets what it shows) adds nothing to the category's products; saved,
+       the category has nothing changed, so read again keeping its changes
+       (as after another context's save) it has what that context added.
+       The check for "already there" must not leave a pending copy of the
+       products behind, which no save clears and every refresh keeps. */
+    NSManagedObjectContext *context = InverseTestContext();
+    NSManagedObject *drinks = InverseTestObject(context, @"InverseCategory", @"drinks");
+    NSManagedObject *chai = InverseTestObject(context, @"InverseProduct", @"chai");
+    [chai setValue:drinks forKey:@"category"];
+    NSError *error = nil;
+    XCTAssertTrue([context save:&error], @"%@", error);
+    XCTAssertEqualObjects(InverseTestNames([drinks valueForKey:@"products"]), @[ @"chai" ]);
+
+    [chai setValue:drinks forKey:@"category"];
+    XCTAssertTrue([context save:&error], @"%@", error);
+    XCTAssertFalse([drinks hasChanges], @"the category left changed: %@", [drinks changedValues]);
+    XCTAssertEqual([[drinks changedValues] count], (NSUInteger)0);
+
+    NSManagedObjectContext *other = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
+    [other setPersistentStoreCoordinator:[context persistentStoreCoordinator]];
+    NSManagedObject *drinksThere = [other existingObjectWithID:[drinks objectID] error:&error];
+    NSManagedObject *tea = InverseTestObject(other, @"InverseProduct", @"tea");
+    [tea setValue:drinksThere forKey:@"category"];
+    XCTAssertTrue([other save:&error], @"%@", error);
+
+    [context refreshObject:drinks mergeChanges:YES];
+    XCTAssertEqualObjects(InverseTestNames([drinks valueForKey:@"products"]), (@[ @"chai", @"tea" ]),
+                          @"read again: what the other context added");
+}
+
 - (void)testAOneToOnePartnersOldPartnerHasNone
 {
     NSManagedObjectContext *context = InverseTestContext();

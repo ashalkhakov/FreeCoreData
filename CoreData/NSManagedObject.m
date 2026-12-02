@@ -1221,6 +1221,15 @@ static id CDRelationshipValueByID(NSRelationshipDescription *relationship,id val
 
     NSManagedObject *previousObject=[_context objectWithID:previousID];
 
+    /* One that does not name it (any more) has nothing to change: no
+       pending copy of its to-many made, its observers told nothing. */
+    if([inverse isToMany]){
+     if(![[previousObject primitiveValueForKey:inverseName] containsObject:[self objectID]])
+      continue;
+    }
+    else if(![[previousObject primitiveValueForKey:inverseName] isEqual:[self objectID]])
+     continue;
+
     [previousObject willChangeValueForKey:inverseName];
 
     if([inverse isToMany])
@@ -1253,8 +1262,12 @@ static id CDRelationshipValueByID(NSRelationshipDescription *relationship,id val
    for(NSManagedObjectID *valueID in allValues){
     NSManagedObject *relValue=[_context objectWithID:valueID];
 
+    /* Asked of its value as it stands, not of a pending copy made to ask:
+       a copy made and left unchanged is a change no save clears (the
+       object is not updated), and every refresh keeps it over the store's
+       - a to-many frozen as it was. */
     if([inverse isToMany]){
-     if([[relValue _pendingToManyForKey:inverseName ordered:[inverse isOrdered]] containsObject:[self objectID]])
+     if([[relValue primitiveValueForKey:inverseName] containsObject:[self objectID]])
       continue;
     }
     else if([[relValue primitiveValueForKey:inverseName] isEqual:[self objectID]])
