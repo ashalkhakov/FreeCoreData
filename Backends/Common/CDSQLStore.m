@@ -926,8 +926,9 @@ static id attributeValueFromResult(id<CDSQLResult> result,int row,int column,NSA
    their own types here, so decimals compare exactly too; binary and
    transformable values remain non-canonical blobs and are filtered in
    memory.  A UUID orders as -[NSUUID compare:] does, by its bytes:
-   PostgreSQL's uuid type compares them, and MySQL's char(36), binary
-   collated, holds them as uppercase hex. */
+   PostgreSQL's uuid type compares them, and MySQL's char(36) holds them
+   as uppercase hex, whose digits and letters every collation orders as
+   their bytes do. */
 static BOOL attributeComparesExactlyInSQL(NSAttributeDescription *attribute){
    switch([attribute attributeType]){
     case NSUUIDAttributeType:
