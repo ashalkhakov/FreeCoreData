@@ -311,6 +311,69 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     XCTAssertEqualObjects([[page firstObject] valueForKey:@"name"], @"alan");
 }
 
+static NSInteger CDCompareUUIDBytes(id a, id b, void *unused)
+{
+    uuid_t x, y;
+    [(NSUUID *)a getUUIDBytes:x];
+    [(NSUUID *)b getUUIDBytes:y];
+    int order = memcmp(x, y, sizeof(uuid_t));
+    return order < 0 ? NSOrderedAscending : order > 0 ? NSOrderedDescending : NSOrderedSame;
+}
+
+- (void)testUUIDOrderingPredicateAndSort
+{
+    if (![self databaseAvailable]) return;
+
+    NSMutableArray *uuids = [NSMutableArray array];
+    for (int i = 0; i < 24; i++) {
+        uuid_t bytes;
+        [[NSUUID UUID] getUUIDBytes:bytes];
+        if (i % 4 == 0) bytes[0] |= 0x80;
+        if (i % 4 == 1) bytes[0] &= 0x7f;
+        NSUUID *uuid = [[NSUUID alloc] initWithUUIDBytes:bytes];
+        [uuids addObject:uuid];
+        NSManagedObject *person = [self insertPersonNamed:[uuid UUIDString] age:i];
+        [person setValue:uuid forKey:@"identifier"];
+    }
+    if (![self save]) return;
+
+    NSArray *sorted = [uuids sortedArrayUsingFunction:CDCompareUUIDBytes context:NULL];
+    NSMutableArray *expected = [NSMutableArray array];
+    for (NSUInteger i = 8; i < 13; i++)
+        [expected addObject:[[sorted objectAtIndex:i] UUIDString]];
+
+    NSManagedObjectContext *reopened = [self newContext];
+    NSFetchRequest *fetch = [[NSFetchRequest alloc] init];
+    [fetch setEntity:[[self.model entitiesByName] objectForKey:@"Person"]];
+    [fetch setPredicate:[NSPredicate predicateWithFormat:@"identifier > %@", [sorted objectAtIndex:7]]];
+    [fetch setSortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"identifier" ascending:YES] ]];
+    [fetch setFetchLimit:5];
+
+    NSError *error = nil;
+    NSArray *page = nil;
+    @try {
+        page = [reopened executeFetchRequest:fetch error:&error];
+    } @catch (NSException *exception) {
+        XCTFail(@"the fetch raised: %@", exception);
+    }
+    XCTAssertNotNil(page, @"%@", error);
+    XCTAssertEqualObjects([page valueForKey:@"name"], expected);
+
+    [fetch setPredicate:[NSPredicate predicateWithFormat:@"identifier BETWEEN %@",
+                                                         @[ [sorted objectAtIndex:3], [sorted objectAtIndex:5] ]]];
+    [fetch setSortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"identifier" ascending:NO] ]];
+    [fetch setFetchLimit:0];
+    page = nil;
+    @try {
+        page = [reopened executeFetchRequest:fetch error:&error];
+    } @catch (NSException *exception) {
+        XCTFail(@"the fetch raised: %@", exception);
+    }
+    XCTAssertEqualObjects([page valueForKey:@"name"],
+                          (@[ [[sorted objectAtIndex:5] UUIDString], [[sorted objectAtIndex:4] UUIDString],
+                              [[sorted objectAtIndex:3] UUIDString] ]));
+}
+
 /* A fetch with a batch size answers with every object, in order.  On
    FreeCoreData the objects are registered a batch at a time, their rows
    read a batch to a query, as Apple's SQLite store does; Apple's framework

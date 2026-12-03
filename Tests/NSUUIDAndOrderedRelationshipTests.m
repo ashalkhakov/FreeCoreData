@@ -345,6 +345,75 @@ static NSManagedObjectModel *playlistModel(void)
         ([NSArray arrayWithObjects:@"bravo", @"alpha", @"charlie", nil]));
 }
 
+static NSInteger compareUUIDBytes(id a, id b, void *unused)
+{
+    uuid_t x, y;
+    [(NSUUID *)a getUUIDBytes:x];
+    [(NSUUID *)b getUUIDBytes:y];
+    int order = memcmp(x, y, sizeof(uuid_t));
+    return order < 0 ? NSOrderedAscending : order > 0 ? NSOrderedDescending : NSOrderedSame;
+}
+
+- (NSArray *)namesFetching:(NSFetchRequest *)fetch inContext:(NSManagedObjectContext *)ctx
+{
+    NSError *error = nil;
+    NSArray *page = nil;
+    @try {
+        page = [ctx executeFetchRequest:fetch error:&error];
+    } @catch (NSException *exception) {
+        XCTFail(@"the fetch raised: %@", exception);
+    }
+    XCTAssertNotNil(page, @"%@", error);
+    return [page valueForKey:@"name"];
+}
+
+- (void)testUUIDOrderingPredicateAndSortInSQLite
+{
+    NSPersistentStoreCoordinator *psc = nil;
+    NSManagedObjectContext *ctx = [self contextWithStoreType:NSSQLiteStoreType
+                                                 coordinator:&psc];
+    NSMutableArray *uuids = [NSMutableArray array];
+    for (int i = 0; i < 40; i++) {
+        uuid_t bytes;
+        [[NSUUID UUID] getUUIDBytes:bytes];
+        if (i % 4 == 0) bytes[0] |= 0x80;
+        if (i % 4 == 1) bytes[0] &= 0x7f;
+        NSUUID *uuid = [[NSUUID alloc] initWithUUIDBytes:bytes];
+        [uuids addObject:uuid];
+        NSManagedObject *playlist =
+            [NSEntityDescription insertNewObjectForEntityForName:@"Playlist"
+                                          inManagedObjectContext:ctx];
+        [playlist setValue:[uuid UUIDString] forKey:@"name"];
+        [playlist setValue:uuid forKey:@"uuid"];
+    }
+    NSError *error = nil;
+    XCTAssertTrue([ctx save:&error], @"save failed: %@", error);
+
+    NSArray *sorted = [uuids sortedArrayUsingFunction:compareUUIDBytes context:NULL];
+    NSUUID *after = [sorted objectAtIndex:11];
+    NSMutableArray *expected = [NSMutableArray array];
+    for (NSUInteger i = 12; i < 22; i++)
+        [expected addObject:[[sorted objectAtIndex:i] UUIDString]];
+
+    NSManagedObjectContext *ctx2 = [[NSManagedObjectContext alloc] init];
+    [ctx2 setPersistentStoreCoordinator:psc];
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Playlist"];
+    [fetch setPredicate:[NSPredicate predicateWithFormat:@"uuid > %@", after]];
+    [fetch setSortDescriptors:[NSArray arrayWithObject:
+        [NSSortDescriptor sortDescriptorWithKey:@"uuid" ascending:YES]]];
+    [fetch setFetchLimit:10];
+    XCTAssertEqualObjects([self namesFetching:fetch inContext:ctx2], expected);
+
+    [fetch setPredicate:[NSPredicate predicateWithFormat:@"uuid <= %@", after]];
+    [fetch setSortDescriptors:[NSArray arrayWithObject:
+        [NSSortDescriptor sortDescriptorWithKey:@"uuid" ascending:NO]]];
+    [fetch setFetchLimit:3];
+    XCTAssertEqualObjects([self namesFetching:fetch inContext:ctx2],
+        ([NSArray arrayWithObjects:[[sorted objectAtIndex:11] UUIDString],
+                                   [[sorted objectAtIndex:10] UUIDString],
+                                   [[sorted objectAtIndex:9] UUIDString], nil]));
+}
+
 - (void)testOrderedTracksPersistOrderInSQLite
 {
     [self checkOrderedTracksWithStoreType:NSSQLiteStoreType];

@@ -1941,9 +1941,11 @@ enum { NSSQLitePersistentStoreMaxInListSize=900 };
 /* Attribute types whose stored representation compares exactly like the
    in-memory value.  Decimals are stored as text (lexicographic order) and
    binary/transformable values as non-canonical blobs, so predicates and
-   sort descriptors on them are evaluated in memory. */
+   sort descriptors on them are evaluated in memory.  A UUID is stored as
+   its 16 bytes, which SQLite orders as -[NSUUID compare:] does. */
 static BOOL attributeComparesExactlyInSQL(NSAttributeDescription *attribute){
    switch([attribute attributeType]){
+    case NSUUIDAttributeType:
     case NSInteger16AttributeType:
     case NSInteger32AttributeType:
     case NSInteger64AttributeType:
@@ -2408,6 +2410,7 @@ static int attributeComparisonFamily(NSPropertyDescription *property){
    switch([(NSAttributeDescription *)property attributeType]){
     case NSStringAttributeType: return 2;
     case NSDateAttributeType:   return 3;
+    case NSUUIDAttributeType:   return 4;
     default:                    return 1;
    }
 }
@@ -2505,6 +2508,17 @@ static NSString *columnComparisonClause(NSString *left,NSPropertyDescription *le
 
    if(!attributeComparesExactlyInSQL(attribute))
     return nil;
+
+   /* A UUID column is compared with UUIDs only. */
+   if([attribute attributeType]==NSUUIDAttributeType){
+    NSArray *values=rhsIsCollection?constantCollectionFromExpression(rhs):(constant!=nil?[NSArray arrayWithObject:constant]:[NSArray array]);
+
+    if(values==nil || caseInsensitive)
+     return nil;
+    for(id value in values)
+     if(![value isKindOfClass:[NSUUID class]])
+      return nil;
+   }
 
    /* String matching against attributes stored as text only. */
    switch(operator){
