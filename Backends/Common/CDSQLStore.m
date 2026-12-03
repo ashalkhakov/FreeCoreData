@@ -925,9 +925,13 @@ static id attributeValueFromResult(id<CDSQLResult> result,int row,int column,NSA
    in-memory value.  Unlike the SQLite store, numeric and uuid columns keep
    their own types here, so decimals compare exactly too; binary and
    transformable values remain non-canonical blobs and are filtered in
-   memory. */
+   memory.  A UUID orders as -[NSUUID compare:] does, by its bytes:
+   PostgreSQL's uuid type compares them, and MySQL's char(36) holds them
+   as uppercase hex, whose digits and letters every collation orders as
+   their bytes do. */
 static BOOL attributeComparesExactlyInSQL(NSAttributeDescription *attribute){
    switch([attribute attributeType]){
+    case NSUUIDAttributeType:
     case NSInteger16AttributeType:
     case NSInteger32AttributeType:
     case NSInteger64AttributeType:
@@ -944,9 +948,8 @@ static BOOL attributeComparesExactlyInSQL(NSAttributeDescription *attribute){
 }
 
 /* Types whose stored form compares EQUAL exactly, which is a wider set than
-   the one that ORDERS exactly: a UUID is stored as itself and bytes are
-   stored as themselves, so = and IN are exact for both even though < and >
-   would mean nothing.
+   the one that ORDERS exactly: bytes are stored as themselves, so = and IN
+   are exact for them even though < and > would mean nothing.
  
    Transformable values are not here: what is stored is whatever the value
    transformer produced, and two equal objects need not archive to the same
@@ -2080,6 +2083,17 @@ static NSString * const CDSQLOuterAlias=@"t0";
      if(!attributeComparesExactlyInSQL(attribute))
       return nil;
      break;
+   }
+
+   /* A UUID column is compared with UUIDs only. */
+   if([attribute attributeType]==NSUUIDAttributeType){
+    NSArray *values=(operator==NSInPredicateOperatorType || operator==NSBetweenPredicateOperatorType)?constantCollectionFromExpression(rhs):(constant!=nil?[NSArray arrayWithObject:constant]:[NSArray array]);
+
+    if(values==nil)
+     return nil;
+    for(id value in values)
+     if(![value isKindOfClass:[NSUUID class]])
+      return nil;
    }
 
    /* String matching applies to text columns only. */
