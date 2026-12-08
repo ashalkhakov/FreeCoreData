@@ -19,6 +19,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "CoreDataUtilities.h"
 #import "CoreDataVersioning-Private.h"
 #import <objc/runtime.h>
+#include <dispatch/dispatch.h>
 
 /* NSPropertyDescription.m: the indexed flag of a property not yet in an
    entity (or just decoded), handed over once. */
@@ -173,6 +174,38 @@ BOOL _NSManagedObjectIMPIsGeneratedAccessor(IMP imp) {
      return YES;
    }
    return NO;
+}
+
+/* The entities' selector maps (_selectorPropertyMap): filled when a model
+   is attached, then added to as accessors are called -- from every thread
+   whose context reads an entity's objects, all sharing one model. A
+   dictionary read while another thread adds to it can walk a bucket being
+   rehashed, and two adding at once corrupt it.
+
+   Every accessor call reads the map, and a selector is added once, the
+   first time it is seen; so a map, once published, is never changed. An
+   addition copies it, adds, and publishes the copy, under this lock, which
+   orders the writers only: a reader loads the map and reads it without
+   one. The map a copy replaces is not released, as a reader on another
+   thread may still be in it; there are as many as selectors first seen. */
+static NSLock *SelectorMapLock(void){
+   static NSLock *lock=nil;
+   static dispatch_once_t once;
+
+   dispatch_once(&once,^{
+    lock=[[NSLock alloc] init];
+   });
+   return lock;
+}
+
+/* A selector map loaded with what its publisher wrote into it seen, and
+   published once filled (the atomics take no object pointers). */
+static NSDictionary *loadSelectorMap(NSDictionary **slot){
+   return (NSDictionary *)__atomic_load_n((void **)slot,__ATOMIC_ACQUIRE);
+}
+
+static void publishSelectorMap(NSDictionary **slot,NSDictionary *map){
+   __atomic_store_n((void **)slot,(void *)map,__ATOMIC_RELEASE);
 }
 
 id keyObjectForSelector(SEL selector){
@@ -331,8 +364,8 @@ static void wrapRelationshipSetter(Method setter,NSString *propertyName){
 
     if(class==Nil)
         return;
-    if(_selectorPropertyMap==nil)
-        _selectorPropertyMap=[[NSMutableDictionary alloc] init];
+    [SelectorMapLock() lock];
+    NSMutableDictionary *map=(_selectorPropertyMap==nil)?[[NSMutableDictionary alloc] init]:[_selectorPropertyMap mutableCopy];
 
     for(NSPropertyDescription *property in _properties) {
         NSString *propertyName=[property name];
@@ -375,29 +408,31 @@ static void wrapRelationshipSetter(Method setter,NSString *propertyName){
         }
 
         appendMethodToList(class,propertyName,getterIMP,getterTypes,&selector);
-        [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
+        [map setObject:property forKey:keyObjectForSelector(selector)];
         
         appendMethodToList(class,[NSString stringWithFormat: @"set%@:",upperName],setterIMP,setterTypes,&selector);
-        [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
+        [map setObject:property forKey:keyObjectForSelector(selector)];
         
         if([property isKindOfClass: [NSRelationshipDescription class]]) {
             NSRelationshipDescription *relationship= (NSRelationshipDescription *) property;
             
             if([relationship isToMany]){
                 appendMethodToList(class,[NSString stringWithFormat: @"add%@Object:",upperName],(IMP)addObject,"v@:@",&selector);     
-                [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
+                [map setObject:property forKey:keyObjectForSelector(selector)];
                 
                 appendMethodToList(class,[NSString stringWithFormat: @"remove%@Object:",upperName],(IMP)removeObject,"v@:@",&selector);     
-                [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
+                [map setObject:property forKey:keyObjectForSelector(selector)];
                 
                 appendMethodToList(class,[NSString stringWithFormat: @"add%@:",upperName],(IMP)addObjectSet,"v@:@",&selector);     
-                [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
+                [map setObject:property forKey:keyObjectForSelector(selector)];
                 
                 appendMethodToList(class,[NSString stringWithFormat: @"remove%@:",upperName],(IMP)removeObjectSet,"v@:@",&selector);     
-                [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
+                [map setObject:property forKey:keyObjectForSelector(selector)];
             }
         }
     }
+    publishSelectorMap(&_selectorPropertyMap,map);
+    [SelectorMapLock() unlock];
 
     /* The properties the class sets with a setter of its own, which
        -setValue:forKey: calls (see NSManagedObject.m): worked out once,
@@ -543,7 +578,8 @@ static void appendPropertyNameCandidates(NSMutableArray *candidates,NSString *se
    NSEntityDescription *entity;
 
    for(entity = self; entity; entity = [entity superentity]) {
-    NSPropertyDescription *result= [entity->_selectorPropertyMap objectForKey:keyObject];
+    NSDictionary          *map=loadSelectorMap(&entity->_selectorPropertyMap);
+    NSPropertyDescription *result=[map objectForKey:keyObject];
     
 	if(result)
      return result;
@@ -566,8 +602,16 @@ static void appendPropertyNameCandidates(NSMutableArray *candidates,NSString *se
      if(result){
       /* Found by name: remembered under the selector, once the entity is
          in use and its properties can no longer change. */
-      if(_hasBeenInstantiated && _selectorPropertyMap!=nil)
-       [_selectorPropertyMap setObject:result forKey:keyObject];
+      if(_hasBeenInstantiated){
+       [SelectorMapLock() lock];
+       if(_selectorPropertyMap!=nil && [_selectorPropertyMap objectForKey:keyObject]==nil){
+        NSMutableDictionary *map=[_selectorPropertyMap mutableCopy];
+
+        [map setObject:result forKey:keyObject];
+        publishSelectorMap(&_selectorPropertyMap,map);
+       }
+       [SelectorMapLock() unlock];
+      }
       return result;
      }
     }

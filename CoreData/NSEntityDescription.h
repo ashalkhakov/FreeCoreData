@@ -27,7 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSDictionary *_userInfo;
     id _versionHashModifier;
     NSString *_renamingIdentifier;
-    NSMutableDictionary *_selectorPropertyMap;
+    NSDictionary *_selectorPropertyMap;
     NSSet *_propertyNamesWithCustomSetters;
     NSArray *_uniquenessConstraints;
     NSArray *_compoundIndexes;
