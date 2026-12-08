@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <XCTest/XCTest.h>
 #import <CoreData/CoreData.h>
+#import <objc/runtime.h>
 
 /* Spins the calling thread's run loop while polling; the portable
    stand-in for XCTestExpectation (which the GNUstep XCTest port does
@@ -482,5 +483,65 @@ static BOOL CDWaitFor(NSTimeInterval timeout, BOOL (^condition)(void))
         XCTAssertEqualObjects([threads firstObject], @YES, @"on the worker thread");
     }
 }
+
+#ifdef GNUSTEP
+/* Accessors of one model's entity called on many threads at once, each
+   with a context of its own: a typed selector (libobjc2 interns it apart
+   from the untyped one the accessor was installed under) misses the
+   entity's selector map, and the property found by name is added to it
+   -- from every thread at once. Each round is a new entity, its map
+   empty again. */
+- (void)testAccessorsAreCalledOnManyThreadsAtOnce
+{
+    const NSUInteger attributes = 48, threads = 8;
+    __block NSUInteger wrong = 0;
+    for (NSUInteger round = 0; round < 20; round++) {
+        NSMutableArray *properties = [NSMutableArray array];
+        NSMutableArray *names = [NSMutableArray array];
+        for (NSUInteger k = 0; k < attributes; k++) {
+            NSString *name = [NSString stringWithFormat:@"threadedR%luA%lu", (unsigned long)round, (unsigned long)k];
+            NSAttributeDescription *attribute = [[NSAttributeDescription alloc] init];
+            [attribute setName:name];
+            [attribute setAttributeType:NSStringAttributeType];
+            [attribute setOptional:YES];
+            [properties addObject:attribute];
+            [names addObject:name];
+        }
+        NSEntityDescription *entity = [[NSEntityDescription alloc] init];
+        [entity setName:@"Threaded"];
+        [entity setManagedObjectClassName:@"NSManagedObject"];
+        [entity setProperties:properties];
+        NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+        [model setEntities:[NSArray arrayWithObject:entity]];
+        NSPersistentStoreCoordinator *psc = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+        NSError *error = nil;
+        XCTAssertNotNil([psc addPersistentStoreWithType:NSInMemoryStoreType configuration:nil URL:nil
+                                                options:nil error:&error], @"%@", error);
+        dispatch_apply(threads, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^(size_t i) {
+            @autoreleasepool {
+                NSManagedObjectContext *context = [[NSManagedObjectContext alloc]
+                    initWithConcurrencyType:NSPrivateQueueConcurrencyType];
+                [context setPersistentStoreCoordinator:psc];
+                [context performBlockAndWait:^{
+                    NSManagedObject *object = [[NSManagedObject alloc] initWithEntity:entity
+                                                       insertIntoManagedObjectContext:context];
+                    for (NSString *name in names) {
+                        [object setValue:name forKey:name];
+                    }
+                    for (NSString *name in names) {
+                        SEL typed = sel_registerTypedName_np([name UTF8String], "@16@0:8");
+                        IMP getter = class_getMethodImplementation(object_getClass(object), typed);
+                        id value = ((id (*)(id, SEL))getter)(object, typed);
+                        if (![value isEqual:name]) {
+                            @synchronized (properties) { wrong++; }
+                        }
+                    }
+                }];
+            }
+        });
+    }
+    XCTAssertEqual(wrong, (NSUInteger)0, @"each getter answers its own attribute");
+}
+#endif
 
 @end

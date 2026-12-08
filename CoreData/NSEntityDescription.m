@@ -19,6 +19,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "CoreDataUtilities.h"
 #import "CoreDataVersioning-Private.h"
 #import <objc/runtime.h>
+#include <dispatch/dispatch.h>
 
 /* NSPropertyDescription.m: the indexed flag of a property not yet in an
    entity (or just decoded), handed over once. */
@@ -173,6 +174,21 @@ BOOL _NSManagedObjectIMPIsGeneratedAccessor(IMP imp) {
      return YES;
    }
    return NO;
+}
+
+/* The entities' selector maps (_selectorPropertyMap): filled when a model
+   is attached, then added to as accessors are called -- from every thread
+   whose context reads an entity's objects, all sharing one model. A
+   dictionary read while another thread adds to it can walk a bucket being
+   rehashed, and two adding at once corrupt it. */
+static NSLock *SelectorMapLock(void){
+   static NSLock *lock=nil;
+   static dispatch_once_t once;
+
+   dispatch_once(&once,^{
+    lock=[[NSLock alloc] init];
+   });
+   return lock;
 }
 
 id keyObjectForSelector(SEL selector){
@@ -331,6 +347,7 @@ static void wrapRelationshipSetter(Method setter,NSString *propertyName){
 
     if(class==Nil)
         return;
+    [SelectorMapLock() lock];
     if(_selectorPropertyMap==nil)
         _selectorPropertyMap=[[NSMutableDictionary alloc] init];
 
@@ -398,6 +415,7 @@ static void wrapRelationshipSetter(Method setter,NSString *propertyName){
             }
         }
     }
+    [SelectorMapLock() unlock];
 
     /* The properties the class sets with a setter of its own, which
        -setValue:forKey: calls (see NSManagedObject.m): worked out once,
@@ -543,7 +561,12 @@ static void appendPropertyNameCandidates(NSMutableArray *candidates,NSString *se
    NSEntityDescription *entity;
 
    for(entity = self; entity; entity = [entity superentity]) {
-    NSPropertyDescription *result= [entity->_selectorPropertyMap objectForKey:keyObject];
+    NSPropertyDescription *result;
+
+    [SelectorMapLock() lock];
+    result=[[entity->_selectorPropertyMap objectForKey:keyObject] retain];
+    [SelectorMapLock() unlock];
+    [result autorelease];
     
 	if(result)
      return result;
@@ -566,8 +589,12 @@ static void appendPropertyNameCandidates(NSMutableArray *candidates,NSString *se
      if(result){
       /* Found by name: remembered under the selector, once the entity is
          in use and its properties can no longer change. */
-      if(_hasBeenInstantiated && _selectorPropertyMap!=nil)
-       [_selectorPropertyMap setObject:result forKey:keyObject];
+      if(_hasBeenInstantiated){
+       [SelectorMapLock() lock];
+       if(_selectorPropertyMap!=nil)
+        [_selectorPropertyMap setObject:result forKey:keyObject];
+       [SelectorMapLock() unlock];
+      }
       return result;
      }
     }
