@@ -19,6 +19,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "CoreDataUtilities.h"
 #import "CoreDataVersioning-Private.h"
 #import <objc/runtime.h>
+#import "CDRowValues.h"
 #include <dispatch/dispatch.h>
 
 /* NSPropertyDescription.m: the indexed flag of a property not yet in an
@@ -459,6 +460,10 @@ static void wrapRelationshipSetter(Method setter,NSString *propertyName){
     }
 }
 
+-(id)_rowLayout {
+    return _rowLayout;
+}
+
 -(BOOL)_hasCustomSetterForPropertyNamed:(NSString *)name {
     return [_propertyNamesWithCustomSetters containsObject:name];
 }
@@ -487,9 +492,12 @@ static void wrapRelationshipSetter(Method setter,NSString *propertyName){
     _cachedAttributesByName=nil;
     [_cachedRelationshipsByName autorelease];
     _cachedRelationshipsByName=nil;
+    [_rowLayout autorelease];   /* each row keeps the one it was made with */
+    _rowLayout=nil;
     if(!_hasBeenInstantiated)
      return;
     _cachedPropertiesByName=[[self _propertiesByNameIncludingInherited] copy];
+    _rowLayout=[[CDRowLayout alloc] initWithKeys:[_cachedPropertiesByName allKeys]];
     _cachedAttributesByName=[[self _propertiesByNameOfClass:[NSAttributeDescription class]] copy];
     _cachedRelationshipsByName=[[self _propertiesByNameOfClass:[NSRelationshipDescription class]] copy];
 }

@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSEntityDescription-Private.h"
 #import "NSPersistentStoreCoordinator-Private.h"
 #import "CDRowCache.h"
+#import "CDRowValues.h"
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
 #import <CoreData/CoreDataErrors.h>
@@ -499,7 +500,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
       save. */
    if(node!=nil)
     _storeVersion=[node version];
-   NSMutableDictionary    *storedValues=[[NSMutableDictionary alloc] init];
+   NSMutableDictionary    *storedValues=[CDRowValues newForEntity:[self entity]];
 
    /* propertiesByName includes inherited properties, [entity properties]
       does not. */
@@ -601,7 +602,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
       }];
      [snapshot autorelease];
 
-     NSMutableDictionary *storedValues=[[NSMutableDictionary alloc] init];
+     NSMutableDictionary *storedValues=[CDRowValues newForEntity:[self entity]];
 
      for(NSString *key in snapshot){
       id value=[snapshot objectForKey:key];
@@ -645,7 +646,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
 
     NSAtomicStoreCacheNode *node=[_context _cacheNodeForObjectID:[self objectID]];
     NSDictionary           *propertyCache=[node propertyCache];
-    NSMutableDictionary    *storedValues=[[NSMutableDictionary alloc] init];
+    NSMutableDictionary    *storedValues=[CDRowValues newForEntity:[self entity]];
     
     /* propertiesByName includes inherited properties, [entity properties]
        does not. */
@@ -894,7 +895,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
    if(fullSnapshot==nil)
     fullSnapshot=[self _snapshotOfCurrentValuesChangedOnly:NO];
 
-   NSMutableDictionary *storedValues=[[NSMutableDictionary alloc] init];
+   NSMutableDictionary *storedValues=[CDRowValues newForEntity:[self entity]];
 
    for(NSString *key in fullSnapshot){
     id value=[fullSnapshot objectForKey:key];
@@ -972,7 +973,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
 
    if(transients!=nil){
     if(_committedValues==nil)
-     _committedValues=[[NSMutableDictionary alloc] init];
+     _committedValues=[CDRowValues newForEntity:[self entity]];
     [(NSMutableDictionary *)_committedValues addEntriesFromDictionary:transients];
    }
 }

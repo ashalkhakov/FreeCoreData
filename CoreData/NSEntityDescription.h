@@ -28,6 +28,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     id _versionHashModifier;
     NSString *_renamingIdentifier;
     NSDictionary *_selectorPropertyMap;
+    id _rowLayout;   /* CDRowLayout: its property names, for its rows */
     NSSet *_propertyNamesWithCustomSetters;
     NSArray *_uniquenessConstraints;
     NSArray *_compoundIndexes;

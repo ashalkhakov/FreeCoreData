@@ -19,6 +19,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 /* Whether the entity's class sets the named property - its own or one it
    inherits - with a setter it implements itself, not a generated one. */
 - (BOOL)_hasCustomSetterForPropertyNamed:(NSString *)name;
+/* Its property names, its own and inherited, for its rows' and objects'
+   values (CDRowValues); nil until it is in use. */
+- (id)_rowLayout;
 @end
 
 /* Returns YES when the IMP is one of the property accessors that the

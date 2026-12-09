@@ -7,6 +7,7 @@ CoreData_OBJC_FILES = \
 	CoreData/CDObjectConstants.m \
 	CoreData/CDBatchFaultingArray.m \
 	CoreData/CDRowCache.m \
+	CoreData/CDRowValues.m \
 	CoreData/CDExternalDataStore.m \
 	CoreData/NSManagedObjectModel.m \
 	CoreData/NSEntityDescription.m \
