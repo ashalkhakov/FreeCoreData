@@ -74,7 +74,12 @@ typedef NSUInteger NSManagedObjectContextConcurrencyType;
     BOOL _automaticallyMergesChangesFromParent;
     id _parentMergeObserver;
 
-    NSMutableSet *_registeredObjects;
+    /* Its objects, held weakly as Apple's context holds them: one with
+       changes is kept by the sets below, every one by _retainedObjects
+       when retainsRegisteredObjects is set, and the others only by
+       whoever else holds them. */
+    NSHashTable  *_registeredObjects;
+    NSMutableSet *_retainedObjects;
 
     NSMutableSet *_insertedObjects;
     NSMutableSet *_updatedObjects;
@@ -86,7 +91,7 @@ typedef NSUInteger NSManagedObjectContextConcurrencyType;
     NSMutableSet *_pendingDeletedObjects;
     NSMutableSet *_pendingRefreshedObjects;
 
-    NSMapTable *_objectIdToObject;
+    NSMapTable *_objectIdToObject;   /* object ID -> object, held weakly */
 
     BOOL _requestedProcessPendingChanges;
     /* How deep inside -processPendingChanges' propagation and undo

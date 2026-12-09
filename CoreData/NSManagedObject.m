@@ -215,6 +215,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)dealloc {
+   [self _letGoOfRow];
    [self didTurnIntoFault];
    
    [_prefetchedRow release];
@@ -1120,6 +1121,26 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
 
 -(void)_setManagedObjectContext:(NSManagedObjectContext *)context {
    _context=context;
+}
+
+/* Its context holds it weakly, as Apple's does, so it may go away on any
+   thread; the row cache is safe from any, and the object, not the
+   context, knows whether it holds its row. */
+-(void)_holdRowInCache:(CDRowCache *)rowCache {
+   if(_rowCacheHold!=nil || rowCache==nil)
+    return;
+   _rowCacheHold=[rowCache retain];
+   [rowCache holdObjectID:_objectID];
+}
+
+-(void)_letGoOfRow {
+   CDRowCache *rowCache=_rowCacheHold;
+
+   if(rowCache==nil)
+    return;
+   _rowCacheHold=nil;
+   [rowCache releaseObjectID:_objectID];
+   [rowCache release];
 }
 
 /* A relationship's value as the framework keeps it: a to-one as its

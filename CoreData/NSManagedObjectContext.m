@@ -164,7 +164,10 @@ static char CDContextQueueSpecificKey;
    _undoEventInserted=[[NSMutableArray alloc] init];
    _undoEventDeleted=[[NSMutableArray alloc] init];
    _undoRegistrationDisabled=0;
-   _registeredObjects=[[NSMutableSet alloc] init];
+   /* As Apple's: weakly - an object nothing else holds goes away with its
+      row (see -setRetainsRegisteredObjects:). */
+   _registeredObjects=[[NSHashTable alloc] initWithOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality capacity:0];
+   _retainedObjects=nil;
    _insertedObjects=[[NSMutableSet alloc] init];
    _updatedObjects=[[NSMutableSet alloc] init];
    _deletedObjects=[[NSMutableSet alloc] init];
@@ -173,7 +176,9 @@ static char CDContextQueueSpecificKey;
    _pendingDeletedObjects=[[NSMutableSet alloc] init];
    _pendingRefreshedObjects=[[NSMutableSet alloc] init];
    
-   _objectIdToObject=NSCreateMapTable(NSObjectMapKeyCallBacks,NSObjectMapValueCallBacks,0);
+   _objectIdToObject=[[NSMapTable alloc] initWithKeyOptions:NSPointerFunctionsStrongMemory|NSPointerFunctionsObjectPersonality
+                                                valueOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality
+                                                    capacity:0];
    _requestedProcessPendingChanges = NO;
    _processingPendingChanges = 0;
    _deletionsToPropagate=[[NSMutableSet alloc] init];
@@ -393,6 +398,7 @@ static char CDContextQueueSpecificKey;
    [_undoEventInserted release];
    [_undoEventDeleted release];
    [_registeredObjects release];
+   [_retainedObjects release];
    [_insertedObjects release];
    [_updatedObjects release];
    [_deletedObjects release];
@@ -402,7 +408,7 @@ static char CDContextQueueSpecificKey;
    [_pendingUpdatedObjects release];
    [_pendingDeletedObjects release];
    [_pendingRefreshedObjects release];
-   NSFreeMapTable(_objectIdToObject);
+   [_objectIdToObject release];
    [_mergePolicy release];
    [_lock release];
    [super dealloc];
@@ -454,6 +460,7 @@ static char CDContextQueueSpecificKey;
         
      if([objectID persistentStore]==store){
       [_registeredObjects removeObject:check];
+      [_retainedObjects removeObject:check];
       [_insertedObjects removeObject:check];
       [_updatedObjects removeObject:check];
       [_deletedObjects removeObject:check];
@@ -494,9 +501,21 @@ static char CDContextQueueSpecificKey;
    _undoManager=value;
 }
 
+/* As Apple's: decided while the context has no objects (after -reset),
+   since it says what holds every one of them. */
 -(void)setRetainsRegisteredObjects:(BOOL)value {
-   _retainsRegisteredObjects=value;
-   NSUnimplementedMethod();
+   if((value?YES:NO)==_retainsRegisteredObjects)
+    return;
+   if([_registeredObjects count]>0)
+    [NSException raise:NSInternalInconsistencyException
+                format:@"An NSManagedObjectContext's retain policy cannot be changed while it has registered objects.  Trying using reset() first."];
+   _retainsRegisteredObjects=value?YES:NO;
+   if(_retainsRegisteredObjects)
+    _retainedObjects=[[NSMutableSet alloc] init];
+   else {
+    [_retainedObjects release];
+    _retainedObjects=nil;
+   }
 }
 
 -(void)setPropagatesDeletesAtEndOfEvent:(BOOL)value {
@@ -517,7 +536,7 @@ static char CDContextQueueSpecificKey;
    enumerates one (a will-save observer that inserts or deletes), which the
    context's own sets do not allow. */
 -(NSSet *)registeredObjects {
-  return [[_registeredObjects copy] autorelease];
+  return [NSSet setWithArray:[_registeredObjects allObjects]];
 }
 
 -(NSSet *)insertedObjects {
@@ -594,10 +613,11 @@ static char CDContextQueueSpecificKey;
 
    NSMutableArray *invalidated=[NSMutableArray arrayWithCapacity:[_registeredObjects count]];
 
-   for(NSManagedObject *object in _registeredObjects)
+   for(NSManagedObject *object in [_registeredObjects allObjects])
     [invalidated addObject:[object objectID]];
 
    [_registeredObjects removeAllObjects];
+   [_retainedObjects removeAllObjects];
    [_insertedObjects removeAllObjects];
    [_updatedObjects removeAllObjects];
    [_deletedObjects removeAllObjects];
@@ -632,13 +652,14 @@ static char CDContextQueueSpecificKey;
    [_undoManager removeAllActions];
    [self _clearUndoEventCapture];
 
-   for(NSManagedObject *object in _registeredObjects){
+   for(NSManagedObject *object in [_registeredObjects allObjects]){
     [object _discardChangedValues];
     [object _invalidateCommittedValues];
    }
 
    for(NSManagedObject *inserted in [[_insertedObjects copy] autorelease]){
     [_registeredObjects removeObject:inserted];
+    [_retainedObjects removeObject:inserted];
     [self _unmapID:[inserted objectID]];
    }
 
@@ -704,33 +725,36 @@ static char CDContextQueueSpecificKey;
           [store respondsToSelector:@selector(_writeGeneration)];
 }
 
+/* The object holds its row while it is mapped (and lets go when it goes
+   away, the map holding it weakly). */
 -(void)_mapObject:(NSManagedObject *)object forID:(NSManagedObjectID *)objectID {
-   if(NSMapGet(_objectIdToObject,objectID)==nil && [self _holdsRowsOfObjectID:objectID])
-    [[_storeCoordinator _rowCache] holdObjectID:objectID];
+   if([self _holdsRowsOfObjectID:objectID])
+    [object _holdRowInCache:[_storeCoordinator _rowCache]];
    NSMapInsert(_objectIdToObject,objectID,object);
 }
 
 -(void)_unmapID:(NSManagedObjectID *)objectID {
-   if(NSMapGet(_objectIdToObject,objectID)==nil)
+   NSManagedObject *object=NSMapGet(_objectIdToObject,objectID);
+
+   if(object==nil)
     return;
    [objectID retain];   /* the map may hold the last reference */
    NSMapRemove(_objectIdToObject,objectID);
-   if([self _holdsRowsOfObjectID:objectID])
-    [[_storeCoordinator _rowCache] releaseObjectID:objectID];
+   [object _letGoOfRow];
    [objectID release];
 }
 
 -(void)_unmapAll {
-   if(_objectIdToObject==NULL)
+   if(_objectIdToObject==nil)
     return;
-   for(NSManagedObjectID *objectID in NSAllMapTableKeys(_objectIdToObject))
-    if([self _holdsRowsOfObjectID:objectID])
-     [[_storeCoordinator _rowCache] releaseObjectID:objectID];
+   for(NSManagedObject *object in NSAllMapTableValues(_objectIdToObject))
+    [object _letGoOfRow];
    NSResetMapTable(_objectIdToObject);
 }
 
 -(void)_registerObject:(NSManagedObject *)object {
    [_registeredObjects addObject:object];
+   [_retainedObjects addObject:object];
    [self _mapObject:object forID:[object objectID]];
 
    /* Not observed: the object tells this context of its changes itself
@@ -742,9 +766,8 @@ static char CDContextQueueSpecificKey;
    NSManagedObject *result=NSMapGet(_objectIdToObject,objectID);
 
    if(result==nil){
-    result=[[NSManagedObject alloc] initWithObjectID:objectID managedObjectContext:self];
-    [self _mapObject:result forID:objectID];
-    [result release];
+    /* The caller's to keep: the context holds it weakly. */
+    result=[[[NSManagedObject alloc] initWithObjectID:objectID managedObjectContext:self] autorelease];
     [self _registerObject:result];
    }
    
@@ -2031,6 +2054,7 @@ static id CDAggregateValue(NSString *function,NSString *keyPath,NSArray *snapsho
     [[object retain] autorelease];   /* the sets below may hold the last reference */
 
     [_registeredObjects removeObject:object];
+    [_retainedObjects removeObject:object];
     [self _unmapID:[object objectID]];
 
     [_insertedObjects removeObject:object];
@@ -2282,19 +2306,16 @@ static id CDUndoRestoredValue(id value){
     BOOL             wasInserted=[[record objectForKey:@"wasInserted"] boolValue];
 
     if(NSMapGet(_objectIdToObject,[object objectID])!=object){
-     /* The deletion was saved and the object dropped from the object
-        map: bring it back as a fresh insertion carrying its old values.
-        A save leaves the KVO observations of deleted objects in place
-        (they are balanced out in dealloc via _registeredObjects), so
-        when the object is still in _registeredObjects only the
-        bookkeeping is redone - _registerObject would observe it twice. */
-     if([_registeredObjects containsObject:object]){
+     /* The deletion was saved, and the save let the object go: it is
+        brought back as a fresh insertion carrying its old values, under
+        the ID it had. */
+     if([object managedObjectContext]==nil){
       NSPersistentStore *store=[_storeCoordinator _persistentStoreForObject:object];
 
-      [object _setManagedObjectContext:self];   /* the save let it go */
+      [object _setManagedObjectContext:self];
       [[object objectID] setStoreIdentifier:[store identifier]];
       [[object objectID] setPersistentStore:store];
-      [self _mapObject:object forID:[object objectID]];
+      [self _registerObject:object];
       [_insertedObjects addObject:object];
       [_updatedObjects addObject:object];
       [self _noteObjectInsertedForUndo:object];
@@ -2357,6 +2378,7 @@ static id CDUndoRestoredValue(id value){
 
     if(neverSaved){
      [_registeredObjects removeObject:object];
+     [_retainedObjects removeObject:object];
      [_insertedObjects removeObject:object];
      [_updatedObjects removeObject:object];
      [_deletedObjects removeObject:object];
@@ -3155,11 +3177,15 @@ static NSDictionary *CDSnapshotOfNode(NSIncrementalStoreNode *node,NSEntityDescr
 }
 
 /* As Apple's: once the save is told, the objects it deleted have no
-   context - an object's context going nil is how one tells it is gone. */
+   context - an object's context going nil is how one tells it is gone -
+   and are no longer its registered objects, held or not. */
 -(void)_detachSavedDeletions:(NSSet *)deleted {
    for(NSManagedObject *object in deleted)
-    if([object managedObjectContext]==self)
+    if([object managedObjectContext]==self){
+     [_registeredObjects removeObject:object];
+     [_retainedObjects removeObject:object];
      [object _setManagedObjectContext:nil];
+    }
 }
 
 -(BOOL)_saveToParent:(NSError **)errorp {
