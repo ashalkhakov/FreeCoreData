@@ -36,23 +36,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    relationships are part of the row snapshot and resolve while the row
    fault fires (also matching Apple - see
    _committedValuesFromIncrementalStore:).  Resolved and replaced by
-   -primitiveValueForKey:. */
+   -primitiveValueForKey:.  One for each relationship, shared by every
+   object's unread to-many of it: the relationship keeps it, and outlives
+   it in any object, whose ID holds the entity that holds the
+   relationship. */
 @interface CDRelationshipFault : NSObject {
    NSRelationshipDescription *_relationship;
 }
 -(NSRelationshipDescription *)relationship;
 @end
 
+@interface NSRelationshipDescription (CDToManyFault)
+-(id)_toManyFaultOfClass:(Class)faultClass;
+@end
+
 @implementation CDRelationshipFault
 
 -initWithRelationship:(NSRelationshipDescription *)relationship {
-   _relationship=[relationship retain];
+   _relationship=relationship;   /* which owns it (see below) */
    return self;
-}
-
--(void)dealloc {
-   [_relationship release];
-   [super dealloc];
 }
 
 -(NSRelationshipDescription *)relationship {
@@ -552,10 +554,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
       /* To-many relationships stay faults while the row loads - one
          newValueForRelationship: round trip happens on first ACCESS,
          not here (matching Apple's laziness; avoids N+1 fetches). */
-      CDRelationshipFault *fault=[[CDRelationshipFault alloc] initWithRelationship:relationship];
-
-      [storedValues setObject:fault forKey:name];
-      [fault release];
+      [storedValues setObject:[relationship _toManyFaultOfClass:[CDRelationshipFault class]] forKey:name];
      }
     }
    }
