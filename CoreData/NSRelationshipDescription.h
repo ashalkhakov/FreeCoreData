@@ -23,6 +23,9 @@ typedef enum {
     NSUInteger _minCount;
     NSString *_destinationEntityName;
     NSString *_inverseRelationshipName;
+    /* The placeholder every object's unread to-many of it shares
+       (NSManagedObject.m's CDRelationshipFault), made when first wanted. */
+    id _toManyFault;
 }
 
 - (BOOL)isToMany;

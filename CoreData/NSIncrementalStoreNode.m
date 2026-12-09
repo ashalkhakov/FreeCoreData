@@ -13,12 +13,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/NSManagedObjectID.h>
 #import <CoreData/NSPropertyDescription.h>
 #import <Foundation/NSDictionary.h>
+#import "CDRowValues.h"
 
 @implementation NSIncrementalStoreNode
 
+/* The values kept compact (CDRowValues): a row cached for every object a
+   context has is the bulk of what a read keeps. */
 -initWithObjectID:(NSManagedObjectID *)objectID withValues:(NSDictionary *)values version:(uint64_t)version {
    _objectID=[objectID retain];
-   _values=[values copy];
+   _values=[CDRowValues newCopyOf:values forEntity:[objectID entity]];
    _version=version;
    return self;
 }
@@ -30,7 +33,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)updateWithValues:(NSDictionary *)values version:(uint64_t)version {
-   values=[values copy];
+   values=[CDRowValues newCopyOf:values forEntity:[_objectID entity]];
    [_values release];
    _values=values;
    _version=version;

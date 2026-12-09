@@ -541,6 +541,146 @@ static NSArray *InverseTestNames(id objects)
    printed on macOS 15), not its own name: code that matches a notification
    or a key by string, such as gnustep-gui's controllers, which cannot link
    Core Data, then works with both. */
+/* A SQLite store of count items (name "item <i>"), and a context on it with
+   nothing registered. */
+static NSManagedObjectContext *RegistrationTestContext(NSUInteger count)
+{
+    NSEntityDescription *item = [[NSEntityDescription alloc] init];
+    [item setName:@"RegisteredItem"];
+    [item setManagedObjectClassName:@"NSManagedObject"];
+    NSAttributeDescription *name = [[NSAttributeDescription alloc] init];
+    [name setName:@"name"];
+    [name setAttributeType:NSStringAttributeType];
+    [name setOptional:YES];
+    [item setProperties:@[ name ]];
+    NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+    [model setEntities:@[ item ]];
+    NSPersistentStoreCoordinator *psc = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                      [NSString stringWithFormat:@"registration-%@.sqlite", [[NSUUID UUID] UUIDString]]];
+    NSError *error = nil;
+    if ([psc addPersistentStoreWithType:NSSQLiteStoreType configuration:nil
+                                    URL:[NSURL fileURLWithPath:path] options:nil error:&error] == nil)
+        return nil;
+    NSManagedObjectContext *context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
+    [context setPersistentStoreCoordinator:psc];
+    @autoreleasepool {
+        for (NSUInteger i = 0; i < count; i++)
+            [[NSEntityDescription insertNewObjectForEntityForName:@"RegisteredItem" inManagedObjectContext:context]
+                setValue:[NSString stringWithFormat:@"item %lu", (unsigned long)i] forKey:@"name"];
+        [context save:NULL];
+        [context reset];
+    }
+    return context;
+}
+
+static NSArray *RegistrationTestFetch(NSManagedObjectContext *context)
+{
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"RegisteredItem"];
+    [request setSortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]];
+    return [context executeFetchRequest:request error:NULL];
+}
+
+/* As Apple's: a context keeps the objects it has changes of, and lets go
+   of the others when nothing else holds them - with their rows. */
+- (void)testAnUnchangedObjectLetGoIsNoLongerRegistered
+{
+    NSManagedObjectContext *context = RegistrationTestContext(10);
+    XCTAssertNotNil(context);
+    NSManagedObjectID *unchangedID = nil, *changedID = nil;
+    @autoreleasepool {
+        NSArray *items = RegistrationTestFetch(context);
+        for (NSManagedObject *item in items) [item valueForKey:@"name"];
+        XCTAssertEqual([[context registeredObjects] count], (NSUInteger)10);
+        unchangedID = [items[0] objectID];
+        changedID = [items[1] objectID];
+        [items[1] setValue:@"changed" forKey:@"name"];
+    }
+    XCTAssertEqual([[context registeredObjects] count], (NSUInteger)1, @"the changed one only");
+    XCTAssertNil([context objectRegisteredForID:unchangedID]);
+    NSManagedObject *changed = [context objectRegisteredForID:changedID];
+    XCTAssertEqualObjects([changed valueForKey:@"name"], @"changed");
+    XCTAssertTrue([changed hasChanges]);
+}
+
+/* One let go is made again when asked for, with its values. */
+- (void)testAnObjectLetGoIsReadAgain
+{
+    NSManagedObjectContext *context = RegistrationTestContext(3);
+    NSManagedObjectID *objectID = nil;
+    @autoreleasepool {
+        NSManagedObject *item = RegistrationTestFetch(context)[2];
+        XCTAssertEqualObjects([item valueForKey:@"name"], @"item 2");
+        objectID = [item objectID];
+    }
+    XCTAssertNil([context objectRegisteredForID:objectID]);
+    NSManagedObject *again = [context objectWithID:objectID];
+    XCTAssertEqualObjects([again valueForKey:@"name"], @"item 2");
+    XCTAssertEqual([context objectRegisteredForID:objectID], again);
+    XCTAssertEqual([RegistrationTestFetch(context) objectAtIndex:2], again, @"a fetch finds the one registered");
+}
+
+- (void)testAContextRetainingItsObjectsKeepsThemRegistered
+{
+    NSManagedObjectContext *context = RegistrationTestContext(5);
+    [context setRetainsRegisteredObjects:YES];
+    XCTAssertTrue([context retainsRegisteredObjects]);
+    @autoreleasepool {
+        RegistrationTestFetch(context);
+    }
+    XCTAssertEqual([[context registeredObjects] count], (NSUInteger)5);
+}
+
+- (void)testItsRetainPolicyCannotChangeWhileObjectsAreRegistered
+{
+    NSManagedObjectContext *context = RegistrationTestContext(2);
+    NSArray *items = RegistrationTestFetch(context);
+    XCTAssertThrowsSpecificNamed([context setRetainsRegisteredObjects:YES], NSException,
+                                 NSInternalInconsistencyException);
+    XCTAssertFalse([context retainsRegisteredObjects]);
+    items = nil;
+    [context reset];
+    XCTAssertNoThrow([context setRetainsRegisteredObjects:YES]);
+}
+
+/* A deletion saved leaves its object unregistered, with no context, even
+   held; an insertion saved and let go is let go of. */
+- (void)testWhatASaveDeletedOrInsertedIsNotKept
+{
+    NSManagedObjectContext *context = RegistrationTestContext(3);
+    NSManagedObject *deleted = nil;
+    NSManagedObjectID *insertedID = nil;
+    @autoreleasepool {
+        deleted = RegistrationTestFetch(context)[0];
+        [context deleteObject:deleted];
+        NSManagedObject *inserted = [NSEntityDescription insertNewObjectForEntityForName:@"RegisteredItem"
+                                                                  inManagedObjectContext:context];
+        [inserted setValue:@"new" forKey:@"name"];
+        NSError *error = nil;
+        XCTAssertTrue([context save:&error], @"%@", error);
+        insertedID = [inserted objectID];
+    }
+    XCTAssertFalse([[context registeredObjects] containsObject:deleted]);
+    XCTAssertNil([deleted managedObjectContext]);
+    XCTAssertNil([context objectRegisteredForID:insertedID]);
+    XCTAssertEqual([[context registeredObjects] count], (NSUInteger)0);
+}
+
+- (void)testAnObjectARollbackRevertedIsLetGo
+{
+    NSManagedObjectContext *context = RegistrationTestContext(3);
+    NSManagedObjectID *revertedID = nil;
+    @autoreleasepool {
+        NSManagedObject *item = RegistrationTestFetch(context)[0];
+        [item setValue:@"changed" forKey:@"name"];
+        revertedID = [item objectID];
+        [context rollback];
+    }
+    XCTAssertNil([context objectRegisteredForID:revertedID]);
+    XCTAssertEqual([[context registeredObjects] count], (NSUInteger)0);
+    XCTAssertEqualObjects([[context objectWithID:revertedID] valueForKey:@"name"], @"item 0");
+}
+
 - (void)testStringConstantsHaveCoreDataValues
 {
     NSDictionary *expected = @{

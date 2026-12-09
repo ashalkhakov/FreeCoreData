@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSEntityDescription-Private.h"
 #import "NSPersistentStoreCoordinator-Private.h"
 #import "CDRowCache.h"
+#import "CDRowValues.h"
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
 #import <CoreData/CoreDataErrors.h>
@@ -35,23 +36,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    relationships are part of the row snapshot and resolve while the row
    fault fires (also matching Apple - see
    _committedValuesFromIncrementalStore:).  Resolved and replaced by
-   -primitiveValueForKey:. */
+   -primitiveValueForKey:.  One for each relationship, shared by every
+   object's unread to-many of it: the relationship keeps it, and outlives
+   it in any object, whose ID holds the entity that holds the
+   relationship. */
 @interface CDRelationshipFault : NSObject {
    NSRelationshipDescription *_relationship;
 }
 -(NSRelationshipDescription *)relationship;
 @end
 
+@interface NSRelationshipDescription (CDToManyFault)
+-(id)_toManyFaultOfClass:(Class)faultClass;
+@end
+
 @implementation CDRelationshipFault
 
 -initWithRelationship:(NSRelationshipDescription *)relationship {
-   _relationship=[relationship retain];
+   _relationship=relationship;   /* which owns it (see below) */
    return self;
-}
-
--(void)dealloc {
-   [_relationship release];
-   [super dealloc];
 }
 
 -(NSRelationshipDescription *)relationship {
@@ -215,6 +218,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)dealloc {
+   [self _letGoOfRow];
    [self didTurnIntoFault];
    
    [_prefetchedRow release];
@@ -498,7 +502,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
       save. */
    if(node!=nil)
     _storeVersion=[node version];
-   NSMutableDictionary    *storedValues=[[NSMutableDictionary alloc] init];
+   NSMutableDictionary    *storedValues=[CDRowValues newForEntity:[self entity]];
 
    /* propertiesByName includes inherited properties, [entity properties]
       does not. */
@@ -550,10 +554,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
       /* To-many relationships stay faults while the row loads - one
          newValueForRelationship: round trip happens on first ACCESS,
          not here (matching Apple's laziness; avoids N+1 fetches). */
-      CDRelationshipFault *fault=[[CDRelationshipFault alloc] initWithRelationship:relationship];
-
-      [storedValues setObject:fault forKey:name];
-      [fault release];
+      [storedValues setObject:[relationship _toManyFaultOfClass:[CDRelationshipFault class]] forKey:name];
      }
     }
    }
@@ -600,7 +601,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
       }];
      [snapshot autorelease];
 
-     NSMutableDictionary *storedValues=[[NSMutableDictionary alloc] init];
+     NSMutableDictionary *storedValues=[CDRowValues newForEntity:[self entity]];
 
      for(NSString *key in snapshot){
       id value=[snapshot objectForKey:key];
@@ -644,7 +645,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
 
     NSAtomicStoreCacheNode *node=[_context _cacheNodeForObjectID:[self objectID]];
     NSDictionary           *propertyCache=[node propertyCache];
-    NSMutableDictionary    *storedValues=[[NSMutableDictionary alloc] init];
+    NSMutableDictionary    *storedValues=[CDRowValues newForEntity:[self entity]];
     
     /* propertiesByName includes inherited properties, [entity properties]
        does not. */
@@ -893,7 +894,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
    if(fullSnapshot==nil)
     fullSnapshot=[self _snapshotOfCurrentValuesChangedOnly:NO];
 
-   NSMutableDictionary *storedValues=[[NSMutableDictionary alloc] init];
+   NSMutableDictionary *storedValues=[CDRowValues newForEntity:[self entity]];
 
    for(NSString *key in fullSnapshot){
     id value=[fullSnapshot objectForKey:key];
@@ -971,7 +972,7 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
 
    if(transients!=nil){
     if(_committedValues==nil)
-     _committedValues=[[NSMutableDictionary alloc] init];
+     _committedValues=[CDRowValues newForEntity:[self entity]];
     [(NSMutableDictionary *)_committedValues addEntriesFromDictionary:transients];
    }
 }
@@ -1120,6 +1121,26 @@ static id CDPublicValue(NSManagedObjectContext *context,NSPropertyDescription *p
 
 -(void)_setManagedObjectContext:(NSManagedObjectContext *)context {
    _context=context;
+}
+
+/* Its context holds it weakly, as Apple's does, so it may go away on any
+   thread; the row cache is safe from any, and the object, not the
+   context, knows whether it holds its row. */
+-(void)_holdRowInCache:(CDRowCache *)rowCache {
+   if(_rowCacheHold!=nil || rowCache==nil)
+    return;
+   _rowCacheHold=[rowCache retain];
+   [rowCache holdObjectID:_objectID];
+}
+
+-(void)_letGoOfRow {
+   CDRowCache *rowCache=_rowCacheHold;
+
+   if(rowCache==nil)
+    return;
+   _rowCacheHold=nil;
+   [rowCache releaseObjectID:_objectID];
+   [rowCache release];
 }
 
 /* A relationship's value as the framework keeps it: a to-one as its

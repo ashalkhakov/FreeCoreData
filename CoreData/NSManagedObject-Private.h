@@ -11,7 +11,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSManagedObject.h>
 
-@class NSIncrementalStoreNode, NSMapTable;
+@class NSIncrementalStoreNode, NSMapTable, CDRowCache;
 
 /* A store that reads many rows in one go (the SQLite store, and the SQL
    backends, which implement these without the framework's headers): the
@@ -36,6 +36,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    an object inserted and deleted before any save is taken out of its
    context entirely, as on Apple. */
 - (void)_setManagedObjectContext:(NSManagedObjectContext *)context;
+/* Holds its row in rowCache (once), and lets go of it: a context's object
+   keeps its row cached while it exists, wherever it is freed. */
+- (void)_holdRowInCache:(CDRowCache *)rowCache;
+- (void)_letGoOfRow;
 - (NSDictionary *)_committedValues;
 /* The row a fetch read for this fault, for its first read - if its store
    has made no write since (generation).  Held only by a fault; given up

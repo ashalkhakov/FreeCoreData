@@ -60,7 +60,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void) dealloc {
    [_destinationEntityName release];
    [_inverseRelationshipName release];
+   [_toManyFault release];
    [super dealloc];
+}
+
+/* The one to-many placeholder of this relationship, made by faultClass the
+   first time - on whichever thread asks first; another that made one too
+   lets its own go. */
+- (id) _toManyFaultOfClass: (Class) faultClass {
+   id fault=(id)__atomic_load_n((void **)&_toManyFault,__ATOMIC_ACQUIRE);
+
+   if(fault==nil){
+    id    made=[(id)[faultClass alloc] performSelector:@selector(initWithRelationship:) withObject:self];
+    void *expected=NULL;
+
+    if(__atomic_compare_exchange_n((void **)&_toManyFault,&expected,(void *)made,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+     fault=made;
+    else {
+     [made release];
+     fault=(id)expected;
+    }
+   }
+   return fault;
 }
 
 

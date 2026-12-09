@@ -21,6 +21,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        then. */
     id _prefetchedRow;
     unsigned long long _prefetchedGeneration;
+    /* The coordinator's row cache, while this object holds its row there
+       (registered in a root context under a permanent ID): let go of when
+       it is unregistered or goes away, from whatever thread. */
+    id _rowCacheHold;
 }
 
 - initWithEntity:(NSEntityDescription *)entity insertIntoManagedObjectContext:(NSManagedObjectContext *)context;
