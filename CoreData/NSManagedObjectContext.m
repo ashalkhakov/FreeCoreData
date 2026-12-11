@@ -3496,6 +3496,20 @@ static BOOL CDStoreServesObjectID(NSPersistentStore *store,NSManagedObjectID *ob
     [affectedStores addObject:store];
    }
 
+   /* A new node is empty: the updated objects' loop below fills it for an
+      object inserted here, whose values made it updated too, but one that
+      came from a child's save is inserted only.  Its node is filled now,
+      once every inserted object has one to refer to. */
+   for(NSManagedObject *inserted in _insertedObjects){
+    NSPersistentStore *store=[_storeCoordinator _persistentStoreForObject:inserted];
+
+    if([store isKindOfClass:[NSAtomicStore class]] && ![_updatedObjects containsObject:inserted]){
+     NSAtomicStore *atomicStore=(NSAtomicStore *)store;
+
+     [atomicStore updateCacheNode:[atomicStore cacheNodeForObjectID:[inserted objectID]] fromManagedObject:inserted];
+    }
+   }
+
    [_insertedObjects removeAllObjects];
    
    for(NSManagedObject *updated in _updatedObjects){
