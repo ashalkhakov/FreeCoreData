@@ -28,6 +28,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSDerivedAttributeDescription-Private.h"
 #import "NSPersistentHistory-Private.h"
 #import "CoreDataUtilities.h"
+#import <CoreData/NSPersistentStoreDescription.h>
+#include <dispatch/dispatch.h>
 
 /* What the SQL backends' store classes answer (CDSQLStore.h). */
 @protocol CDDestroyableStore
@@ -260,6 +262,70 @@ static NSMutableDictionary *_storeTypes=nil;
    [metadata setObject:[[_model versionIdentifiers] allObjects] forKey:NSStoreModelVersionIdentifiersKey];
 
    [store setMetadata:metadata];
+}
+
+/* The store a description describes, added now, and the error if it
+   failed.  Unlike addPersistentStoreWithType:..., and as Apple's does, it
+   makes the store file's directory when there is none. */
+-(NSError *)_addStoreForDescription:(NSPersistentStoreDescription *)description {
+   NSMutableDictionary *options=[NSMutableDictionary dictionaryWithDictionary:[description options]];
+   NSURL               *storeURL=[description URL];
+   NSError             *error=nil;
+
+   if([description shouldMigrateStoreAutomatically])
+    [options setObject:[NSNumber numberWithBool:YES] forKey:NSMigratePersistentStoresAutomaticallyOption];
+   if([description shouldInferMappingModelAutomatically])
+    [options setObject:[NSNumber numberWithBool:YES] forKey:NSInferMappingModelAutomaticallyOption];
+
+   if([storeURL isFileURL])
+    [[NSFileManager defaultManager]
+        createDirectoryAtPath:[[storeURL path] stringByDeletingLastPathComponent]
+  withIntermediateDirectories:YES
+                   attributes:nil
+                        error:NULL];
+
+   if([self addPersistentStoreWithType:[description type]
+                         configuration:[description configuration]
+                                   URL:storeURL
+                               options:options
+                                 error:&error]!=nil)
+    return nil;
+
+   return error;
+}
+
+-(void)addPersistentStoreWithDescription:(NSPersistentStoreDescription *)description completionHandler:(void (^)(NSPersistentStoreDescription *,NSError *))handler {
+   if(![description shouldAddStoreAsynchronously]){
+    handler(description,[self _addStoreForDescription:description]);
+    return;
+   }
+
+   BOOL calledOnMainThread=[NSThread isMainThread];
+
+   handler=[handler copy];
+   [self retain];
+   [description retain];
+   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),^{
+     NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
+     NSError           *error=[[self _addStoreForDescription:description] retain];
+
+     if(calledOnMainThread)
+      dispatch_async(dispatch_get_main_queue(),^{
+        handler(description,error);
+        [error release];
+        [description release];
+        [handler release];
+        [self release];
+       });
+     else {
+      handler(description,error);
+      [error release];
+      [description release];
+      [handler release];
+      [self release];
+     }
+     [pool release];
+    });
 }
 
 -(NSPersistentStore *)addPersistentStoreWithType:(NSString *)storeType configuration:(NSString *)configuration URL:(NSURL *)storeURL options:(NSDictionary *)options error:(NSError **)error {
