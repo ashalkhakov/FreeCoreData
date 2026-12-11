@@ -154,6 +154,24 @@ its relationships name (`@class Author;`), as Xcode expects. It is opt-in
 because Xcode marks new entities Class Definition, and a project that keeps
 its classes by hand would get them twice.
 
+## Models for a Cappuccino application
+
+FreeCoreData for Cappuccino is this
+framework in Objective-J, for an application in a browser. It reads a
+compiled model whose property lists are XML, having no binary ones, and
+`momc` writes that and the entities' classes:
+
+```sh
+Tools/momc/obj/momc --xml Model.xcdatamodeld Resources/Model.momd
+Tools/momc/obj/momc --codegen --objj Model.xcdatamodeld Classes
+```
+
+The model is the same one, read back by either framework. The classes are
+`CPManagedObject` subclasses, split as the Objective-C ones are:
+`<Class>+CoreDataClass.j`, and `<Class>+CoreDataProperties.j` with
+`+fetchRequest` and, in a comment, the accessors the entity gives the
+class.
+
 ## Model editor
 
 ![ModelBuilder on GNUstep/Linux with the Eau theme](Screenshots/ModelBuilder-Linux.png)

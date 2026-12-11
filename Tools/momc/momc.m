@@ -22,14 +22,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "CDCodeGenerator.h"
 
 static void usage(void){
-   fprintf(stderr,"usage: momc <Model.xcdatamodeld> <Model.momd>\n"
-                  "       momc <Model.xcdatamodel> <Model.mom>\n"
+   fprintf(stderr,"usage: momc [--xml] <Model.xcdatamodeld> <Model.momd>\n"
+                  "       momc [--xml] <Model.xcdatamodel> <Model.mom>\n"
+                  "         (--xml: the models as XML property lists, which is what\n"
+                  "          FreeCoreData for Cappuccino reads; binary ones otherwise)\n"
                   "       momc --decompile <Model.momd> <Model.xcdatamodeld>\n"
                   "       momc --decompile <Model.mom> <Model.xcdatamodel>\n"
-                  "       momc --codegen [--all] <Model.xcdatamodeld|.xcdatamodel> <output-dir>\n"
+                  "       momc --codegen [--all] [--objj] <Model.xcdatamodeld|.xcdatamodel> <output-dir>\n"
                   "         generates Xcode-style NSManagedObject subclass sources for\n"
                   "         entities whose Codegen is Class Definition or Category/Extension\n"
-                  "         (--all: every entity with a custom class)\n");
+                  "         (--all: every entity with a custom class;\n"
+                  "          --objj: CPManagedObject subclasses in Objective-J, for Cappuccino)\n");
 }
 
 /* The current .xcdatamodel version inside a .xcdatamodeld, per
@@ -57,7 +60,7 @@ static NSString *currentVersionPath(NSString *source){
    return [source stringByAppendingPathComponent:current];
 }
 
-static int runCodegen(NSString *source,NSString *outputDir,BOOL all){
+static int runCodegen(NSString *source,NSString *outputDir,BOOL all,BOOL objectiveJ){
    NSString *modelPath=currentVersionPath(source);
    if(modelPath==nil){
     fprintf(stderr,"momc: error: %s contains no .xcdatamodel versions\n",
@@ -82,9 +85,13 @@ static int runCodegen(NSString *source,NSString *outputDir,BOOL all){
     return 0;
    }
 
-   NSArray *written=[CDCodeGenerator writeSourcesForEntities:entities
-                                                 toDirectory:outputDir
-                                                       error:&error];
+   NSArray *written=objectiveJ
+       ?[CDCodeGenerator writeObjectiveJSourcesForEntities:entities
+                                               toDirectory:outputDir
+                                                     error:&error]
+       :[CDCodeGenerator writeSourcesForEntities:entities
+                                     toDirectory:outputDir
+                                           error:&error];
    if(written==nil){
     fprintf(stderr,"momc: error: %s\n",[[error localizedDescription] UTF8String]);
     return 1;
@@ -104,6 +111,8 @@ int main(int argc,const char *argv[]){
          NSMakeRange(2,[arguments count]-2)] mutableCopy];
      BOOL all=[rest containsObject:@"--all"];
      [rest removeObject:@"--all"];
+     BOOL objectiveJ=[rest containsObject:@"--objj"];
+     [rest removeObject:@"--objj"];
      if([rest count]!=2){
       usage();
       return 1;
@@ -111,11 +120,19 @@ int main(int argc,const char *argv[]){
      [CDModelCompiler setWarningHandler:^(NSString *message){
       fprintf(stderr,"momc: warning: %s\n",[message UTF8String]);
      }];
-     return runCodegen([rest objectAtIndex:0],[rest objectAtIndex:1],all);
+     return runCodegen([rest objectAtIndex:0],[rest objectAtIndex:1],all,objectiveJ);
     }
 
     if([arguments count]==4 && [[arguments objectAtIndex:1] isEqualToString:@"--decompile"]){
      decompile=YES;
+     arguments=[NSArray arrayWithObjects:[arguments objectAtIndex:0],
+                [arguments objectAtIndex:2],[arguments objectAtIndex:3],nil];
+    }
+
+    NSPropertyListFormat format=NSPropertyListBinaryFormat_v1_0;
+
+    if(!decompile && [arguments count]==4 && [[arguments objectAtIndex:1] isEqualToString:@"--xml"]){
+     format=NSPropertyListXMLFormat_v1_0;
      arguments=[NSArray arrayWithObjects:[arguments objectAtIndex:0],
                 [arguments objectAtIndex:2],[arguments objectAtIndex:3],nil];
     }
@@ -139,6 +156,7 @@ int main(int argc,const char *argv[]){
     else
      ok=[CDModelCompiler compileModelSourceAtPath:[arguments objectAtIndex:1]
                                            toPath:[arguments objectAtIndex:2]
+                                           format:format
                                             error:&error];
     if(!ok){
      fprintf(stderr,"momc: error: %s\n",[[error localizedDescription] UTF8String]);

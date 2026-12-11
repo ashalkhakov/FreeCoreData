@@ -193,4 +193,87 @@ static NSString *const kCodegenModelXML = @""
     XCTAssertFalse([h containsString:@"author"], @"%@", h);
 }
 
+/* --- Objective-J, for FreeCoreData for Cappuccino -------------------- */
+
+- (void)testObjectiveJClassIsACPManagedObject
+{
+    NSDictionary *files = [CDCodeGenerator objectiveJSourcesForEntity:[self entity:@"Author"]];
+    XCTAssertEqualObjects([[files allKeys] sortedArrayUsingSelector:@selector(compare:)],
+        (@[ @"CDGAuthor+CoreDataClass.j", @"CDGAuthor+CoreDataProperties.j" ]));
+
+    NSString *j = [files objectForKey:@"CDGAuthor+CoreDataClass.j"];
+    XCTAssertTrue([j containsString:@"@import <CoreData/CoreData.j>"], @"%@", j);
+    XCTAssertTrue([j containsString:@"@implementation CDGAuthor : CPManagedObject"], @"%@", j);
+    XCTAssertTrue([j hasSuffix:@"@end\n"], @"%@", j);
+    XCTAssertFalse([j containsString:@"CoreDataProperties.j\""],
+                   @"the properties import the class, not the class them: %@", j);
+    XCTAssertFalse([j containsString:@"NS"], @"nothing of Cocoa's: %@", j);
+}
+
+- (void)testObjectiveJPropertiesNameCappuccinosClasses
+{
+    NSDictionary *files = [CDCodeGenerator objectiveJSourcesForEntity:[self entity:@"Author"]];
+    NSString *j = [files objectForKey:@"CDGAuthor+CoreDataProperties.j"];
+
+    XCTAssertTrue([j containsString:@"@implementation CDGAuthor (CoreDataProperties)"], @"%@", j);
+    XCTAssertTrue([j containsString:
+        @"    return [CPFetchRequest fetchRequestWithEntityName:@\"Author\"];"], @"%@", j);
+    XCTAssertTrue([j containsString:@"@import \"CDGAuthor+CoreDataClass.j\"\n"],
+                  @"a category is compiled with its class in sight: %@", j);
+    XCTAssertFalse([j containsString:@"@dynamic"], @"%@", j);
+
+    XCTAssertTrue([j containsString:@"- (CPString)name;\n- (void)setName:(CPString)value;\n"], @"%@", j);
+    XCTAssertTrue([j containsString:@"- (CPNumber)age;"], @"no scalars: %@", j);
+    XCTAssertTrue([j containsString:@"- (CPDate)joined;"], @"%@", j);
+    XCTAssertTrue([j containsString:@"- (CPDictionary)payload;"], @"%@", j);
+    XCTAssertTrue([j containsString:@"- (CPOrderedSet)books;   // of CDGBook"], @"%@", j);
+    XCTAssertTrue([j containsString:@"- (CPSet)drafts;   // of CDGBook"], @"%@", j);
+    XCTAssertTrue([j containsString:@"- (void)insertObject:(CDGBook)value inBooksAtIndex:(CPUInteger)idx;"], @"%@", j);
+    XCTAssertTrue([j containsString:@"- (void)addDraftsObject:(CDGBook)value;"], @"%@", j);
+    XCTAssertFalse([j containsString:@"inDraftsAtIndex"], @"unordered: %@", j);
+
+    /* The accessors are a comment: Objective-J has no declaration of a
+       method without its body. */
+    NSRange end = [j rangeOfString:@"@end\n"];
+    NSRange comment = [j rangeOfString:@"/* The accessors"];
+    XCTAssertTrue(comment.location != NSNotFound && comment.location > end.location, @"%@", j);
+    XCTAssertTrue([j hasSuffix:@"*/\n"], @"%@", j);
+}
+
+- (void)testObjectiveJCategoryImportsTheProjectsClass
+{
+    NSDictionary *files = [CDCodeGenerator objectiveJSourcesForEntity:[self entity:@"Book"]];
+    XCTAssertEqualObjects([files allKeys], (@[ @"CDGBook+CoreDataProperties.j" ]));
+    NSString *j = [files objectForKey:@"CDGBook+CoreDataProperties.j"];
+    XCTAssertTrue([j containsString:@"@import \"CDGBook.j\""], @"%@", j);
+    XCTAssertTrue([j containsString:@"- (CDGAuthor)author;"], @"%@", j);
+
+    /* A subclass imports its parent's file, here the project's own. */
+    j = [[CDCodeGenerator objectiveJSourcesForEntity:[self entity:@"Novel"]]
+        objectForKey:@"CDGNovel+CoreDataClass.j"];
+    XCTAssertTrue([j containsString:@"@import \"CDGBook.j\""], @"%@", j);
+    XCTAssertTrue([j containsString:@"@implementation CDGNovel : CDGBook"], @"%@", j);
+    XCTAssertFalse([j containsString:@"CoreData/CoreData.j"], @"%@", j);
+}
+
+- (void)testWritingObjectiveJWritesEachFile
+{
+    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"CDCodegenTests-%@",
+         [[NSProcessInfo processInfo] globallyUniqueString]]];
+    NSError *error = nil;
+    NSArray *written = [CDCodeGenerator writeObjectiveJSourcesForEntities:
+            [CDCodeGenerator generatableEntitiesInModel:self.model onlyMarked:YES]
+                                                              toDirectory:dir
+                                                                    error:&error];
+    XCTAssertEqualObjects(written, (@[
+        @"CDGAuthor+CoreDataClass.j", @"CDGAuthor+CoreDataProperties.j",
+        @"CDGBook+CoreDataProperties.j",
+        @"CDGNovel+CoreDataClass.j", @"CDGNovel+CoreDataProperties.j" ]), @"%@", error);
+    for (NSString *filename in written)
+        XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:
+            [dir stringByAppendingPathComponent:filename]]);
+    [[NSFileManager defaultManager] removeItemAtPath:dir error:NULL];
+}
+
 @end

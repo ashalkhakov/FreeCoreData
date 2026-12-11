@@ -50,4 +50,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                          toDirectory:(NSString *)directory
                                error:(NSError **)error;
 
+/* The same in Objective-J, for FreeCoreData for Cappuccino: filename ->
+   contents of ClassName+CoreDataClass.j (the CPManagedObject subclass)
+   and ClassName+CoreDataProperties.j (+fetchRequest, and the accessors
+   the entity gives the class, listed in a comment: Objective-J declares
+   no method it does not implement).  The properties file imports the
+   class's, and is the one an application imports.  A "category" entity
+   gets the properties file alone, importing the project's own
+   "ClassName.j".
+   Classes are spelled as Cappuccino has them (CPString for NSString),
+   and there are no scalar accessors: a number is a number there. */
++ (NSDictionary *)objectiveJSourcesForEntity:(NSEntityDescription *)entity;
+
++ (NSArray *)writeObjectiveJSourcesForEntities:(NSArray *)entities
+                                   toDirectory:(NSString *)directory
+                                         error:(NSError **)error;
+
 @end

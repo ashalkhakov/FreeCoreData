@@ -550,13 +550,22 @@ static NSManagedObjectModel *compileModelData(NSData *data,NSString *contentsPat
      case 2: [fetchRequest setResultType:NSDictionaryResultType]; break;
      default: [fetchRequest setResultType:NSManagedObjectResultType]; break;
     }
-    /* The template flags are explicit: like Apple's momc, an absent
-       attribute compiles as NO (the NSFetchRequest runtime defaults do
-       not apply to templates).  Note Xcode's inconsistent spellings. */
-    [fetchRequest setIncludesSubentities:boolAttr(fetchElement,@"includeSubentities")];
-    [fetchRequest setIncludesPropertyValues:boolAttr(fetchElement,@"includePropertyValues")];
-    [fetchRequest setReturnsObjectsAsFaults:boolAttr(fetchElement,@"returnObjectsAsFaults")];
-    [fetchRequest setIncludesPendingChanges:boolAttr(fetchElement,@"includesPendingChanges")];
+    /* A flag the file does not name is NSFetchRequest's own default, as
+       with Apple's momc, whose templates include subentities, property
+       values and pending changes and return faults unless told otherwise
+       (measured: NSFetchRequestFlags is 30 for a bare <fetchRequest>, 31
+       with returnDistinctResults="YES").  Apple's momc reads "YES" only
+       and so cannot turn a default off; "NO" is read here, which is what
+       ModelBuilder writes for a box unchecked.  Note Xcode's inconsistent
+       spellings. */
+    if(attr(fetchElement,@"includeSubentities")!=nil)
+     [fetchRequest setIncludesSubentities:boolAttr(fetchElement,@"includeSubentities")];
+    if(attr(fetchElement,@"includePropertyValues")!=nil)
+     [fetchRequest setIncludesPropertyValues:boolAttr(fetchElement,@"includePropertyValues")];
+    if(attr(fetchElement,@"returnObjectsAsFaults")!=nil)
+     [fetchRequest setReturnsObjectsAsFaults:boolAttr(fetchElement,@"returnObjectsAsFaults")];
+    if(attr(fetchElement,@"includesPendingChanges")!=nil)
+     [fetchRequest setIncludesPendingChanges:boolAttr(fetchElement,@"includesPendingChanges")];
     [fetchRequest setReturnsDistinctResults:boolAttr(fetchElement,@"returnDistinctResults")];
     [model setFetchRequestTemplate:fetchRequest forName:templateName];
    }
@@ -689,8 +698,10 @@ static NSManagedObjectModel *compileModel(NSString *xcdatamodelPath){
 @end
 
 /* Archived as Xcode compiles: no indexed flags, so that loading the model
-   adds no index beyond the ones it declares. */
-static void writeMom(NSManagedObjectModel *model,NSString *path){
+   adds no index beyond the ones it declares.  The archive is a property
+   list of the format asked for: the binary one Xcode writes, or XML for a
+   reader that has no other (Cappuccino). */
+static void writeMom(NSManagedObjectModel *model,NSString *path,NSPropertyListFormat format){
    NSData *data=nil;
 
    /* This port's CoreData only; Apple's archives as Apple's does. */
@@ -714,6 +725,7 @@ static void writeMom(NSManagedObjectModel *model,NSString *path){
    NSMutableData   *buffer=[NSMutableData data];
    NSKeyedArchiver *archiver=[[NSKeyedArchiver alloc] initForWritingWithMutableData:buffer];
 
+   [archiver setOutputFormat:format];
    @try {
       [archiver encodeObject:model forKey:@"root"];
       [archiver finishEncoding];
@@ -729,7 +741,12 @@ static void writeMom(NSManagedObjectModel *model,NSString *path){
             @"2026-07-30 or later",[exception reason]);
    }
 #else
-   data=[NSKeyedArchiver archivedDataWithRootObject:model];
+   NSKeyedArchiver *archiver=[[NSKeyedArchiver alloc] initRequiringSecureCoding:NO];
+
+   [archiver setOutputFormat:format];
+   [archiver encodeObject:model forKey:NSKeyedArchiveRootObjectKey];
+   [archiver finishEncoding];
+   data=[archiver encodedData];
 #endif
    if(omitsIndexedFlags)
     [NSPropertyDescription _setArchivesIndexedFlag:YES];
@@ -747,7 +764,7 @@ static NSDictionary *versionHashesForModel(NSManagedObjectModel *model){
    return hashes;
 }
 
-static void compileModelBundle(NSString *source,NSString *destination){
+static void compileModelBundle(NSString *source,NSString *destination,NSPropertyListFormat format){
    NSFileManager  *fileManager=[NSFileManager defaultManager];
    NSMutableArray *versions=[NSMutableArray array];
 
@@ -791,7 +808,7 @@ static void compileModelBundle(NSString *source,NSString *destination){
     NSManagedObjectModel *model=compileModel([source stringByAppendingPathComponent:version]);
 
     writeMom(model,[destination stringByAppendingPathComponent:
-        [baseName stringByAppendingPathExtension:@"mom"]]);
+        [baseName stringByAppendingPathExtension:@"mom"]],format);
     [allHashes setObject:versionHashesForModel(model) forKey:baseName];
    }
 
@@ -848,6 +865,16 @@ static NSError *errorFromException(NSException *exception){
 + (BOOL)compileModelSourceAtPath:(NSString *)sourcePath
                           toPath:(NSString *)destinationPath
                            error:(NSError **)error {
+   return [self compileModelSourceAtPath:sourcePath
+                                  toPath:destinationPath
+                                  format:NSPropertyListBinaryFormat_v1_0
+                                   error:error];
+}
+
++ (BOOL)compileModelSourceAtPath:(NSString *)sourcePath
+                          toPath:(NSString *)destinationPath
+                          format:(NSPropertyListFormat)format
+                           error:(NSError **)error {
    @try {
     BOOL isDirectory=NO;
 
@@ -856,9 +883,9 @@ static NSError *errorFromException(NSException *exception){
      failf(@"no model at %@",sourcePath);
 
     if([[sourcePath pathExtension] isEqualToString:@"xcdatamodel"])
-     writeMom(compileModel(sourcePath),destinationPath);
+     writeMom(compileModel(sourcePath),destinationPath,format);
     else if([[sourcePath pathExtension] isEqualToString:@"xcdatamodeld"])
-     compileModelBundle(sourcePath,destinationPath);
+     compileModelBundle(sourcePath,destinationPath,format);
     else
      failf(@"%@ is not a .xcdatamodeld or .xcdatamodel",sourcePath);
 

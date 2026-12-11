@@ -259,6 +259,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     XCTAssertNotNil([template predicate]);
     XCTAssertTrue([[[template predicate] predicateFormat]
                       rangeOfString:@"wordCount"].location != NSNotFound);
+
+    /* The model names none of the template's flags, and they are a fetch
+       request's own: a template of Article finds a FeaturedArticle. */
+    XCTAssertTrue([template includesSubentities]);
+    XCTAssertTrue([template includesPropertyValues]);
+    XCTAssertTrue([template includesPendingChanges]);
+    XCTAssertTrue([template returnsObjectsAsFaults]);
+    XCTAssertFalse([template returnsDistinctResults]);
 }
 
 /* The compiled model is usable, not just inspectable: open a SQLite

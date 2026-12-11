@@ -46,6 +46,16 @@ extern NSString * const CDModelCompilerErrorDomain;
                           toPath:(NSString *)destinationPath
                            error:(NSError **)error;
 
+/* The same, with the models' keyed archives written as property lists of
+   the given format.  Xcode's, and the default, is the binary one;
+   NSPropertyListXMLFormat_v1_0 is for a reader that has no other, which
+   is FreeCoreData for Cappuccino in a browser.  Either is read back by
+   -[NSManagedObjectModel initWithContentsOfURL:]. */
++ (BOOL)compileModelSourceAtPath:(NSString *)sourcePath
+                          toPath:(NSString *)destinationPath
+                          format:(NSPropertyListFormat)format
+                           error:(NSError **)error;
+
 /* One .xcdatamodel contents XML string -> the model it describes.
    The editor's load path (documents arrive as file wrappers, not
    always as paths). */
