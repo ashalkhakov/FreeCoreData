@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSLock.h>
 #import <CoreData/CoreDataExports.h>
 
-@class NSManagedObjectModel, NSPersistentStore, NSManagedObjectID, NSMutableArray, NSLock, NSDictionary, NSArray, NSError, NSURL;
+@class NSManagedObjectModel, NSPersistentStore, NSPersistentStoreDescription, NSManagedObjectID, NSMutableArray, NSLock, NSDictionary, NSArray, NSError, NSURL;
 
 COREDATA_EXPORT NSString *const NSStoreTypeKey;
 COREDATA_EXPORT NSString *const NSStoreUUIDKey;
@@ -85,6 +85,15 @@ COREDATA_EXPORT NSString *const NSPersistentHistoryTokenKey;
 - (NSManagedObjectModel *)managedObjectModel;
 
 - (NSPersistentStore *)addPersistentStoreWithType:(NSString *)storeType configuration:(NSString *)configuration URL:(NSURL *)storeURL options:(NSDictionary *)options error:(NSError **)error;
+
+/* Adds the store the description describes, making its file's directory
+   if there is none, and calls the handler with the description and the
+   error, if it failed.  As on Apple: a description that adds its store
+   synchronously (the default) has the handler called before this
+   returns; one that adds it asynchronously has the store added on a
+   background queue, and the handler called on the main queue if this
+   was called on the main thread. */
+- (void)addPersistentStoreWithDescription:(NSPersistentStoreDescription *)description completionHandler:(void (^)(NSPersistentStoreDescription *description, NSError *error))handler;
 
 - (BOOL)setURL:(NSURL *)url forPersistentStore:(NSPersistentStore *)store;
 

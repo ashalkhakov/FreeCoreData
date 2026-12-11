@@ -65,6 +65,119 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     XCTAssertEqual([[psc persistentStores] count], (NSUInteger)0);
 }
 
+/* --- addPersistentStoreWithDescription:completionHandler: ------------- */
+
+- (NSString *)scratchDirectory
+{
+    return [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"PSCDescriptionTests-%@",
+         [[NSProcessInfo processInfo] globallyUniqueString]]];
+}
+
+/* The handler is called before the method returns, with the description;
+   the store has the description's migration options, and its file's
+   directory is made (addPersistentStoreWithType:... makes none). */
+- (void)testADescriptionsStoreIsAddedBeforeItReturns
+{
+    NSString *directory = [self scratchDirectory];
+    NSPersistentStoreCoordinator *psc = [[NSPersistentStoreCoordinator alloc]
+        initWithManagedObjectModel:[self libraryModel]];
+    NSPersistentStoreDescription *description = [NSPersistentStoreDescription
+        persistentStoreDescriptionWithURL:[NSURL fileURLWithPath:
+            [directory stringByAppendingPathComponent:@"not/yet/there.sqlite"]]];
+    __block BOOL called = NO;
+
+    [psc addPersistentStoreWithDescription:description
+                         completionHandler:^(NSPersistentStoreDescription *added, NSError *error) {
+        called = YES;
+        XCTAssertEqual(added, description);
+        XCTAssertNil(error);
+        XCTAssertTrue([NSThread isMainThread]);
+    }];
+
+    XCTAssertTrue(called);
+    XCTAssertEqual([[psc persistentStores] count], (NSUInteger)1);
+    NSPersistentStore *store = [[psc persistentStores] firstObject];
+    NSDictionary *options = [store options];
+    XCTAssertEqualObjects([options objectForKey:NSMigratePersistentStoresAutomaticallyOption], @YES);
+    XCTAssertEqualObjects([options objectForKey:NSInferMappingModelAutomaticallyOption], @YES);
+
+    [psc removePersistentStore:store error:NULL];
+    [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];
+}
+
+- (void)testADescriptionsStoreThatCannotBeAddedGivesTheError
+{
+    NSString *directory = [self scratchDirectory];
+    NSString *path = [directory stringByAppendingPathComponent:@"junk.sqlite"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:directory
+                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    [@"not a database at all, just some text that is long enough to read"
+        writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+
+    NSPersistentStoreCoordinator *psc = [[NSPersistentStoreCoordinator alloc]
+        initWithManagedObjectModel:[self libraryModel]];
+    __block NSError *failure = nil;
+
+    [psc addPersistentStoreWithDescription:[NSPersistentStoreDescription
+            persistentStoreDescriptionWithURL:[NSURL fileURLWithPath:path]]
+                         completionHandler:^(NSPersistentStoreDescription *added, NSError *error) {
+        failure = error;
+    }];
+
+    XCTAssertNotNil(failure);
+    XCTAssertEqual([[psc persistentStores] count], (NSUInteger)0);
+    [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];
+}
+
+- (void)testAReadOnlyDescriptionsStoreIsReadOnly
+{
+    NSPersistentStoreCoordinator *psc = [[NSPersistentStoreCoordinator alloc]
+        initWithManagedObjectModel:[self libraryModel]];
+    NSPersistentStoreDescription *description = [[NSPersistentStoreDescription alloc] init];
+    [description setType:NSInMemoryStoreType];
+    [description setReadOnly:YES];
+
+    [psc addPersistentStoreWithDescription:description
+                         completionHandler:^(NSPersistentStoreDescription *added, NSError *error) {
+        XCTAssertNil(error);
+    }];
+
+    NSPersistentStore *store = [[psc persistentStores] firstObject];
+    XCTAssertTrue([store isReadOnly]);
+}
+
+/* Asked for asynchronously on the main thread: the method returns first,
+   and the handler is called on the main thread with the store added. */
+- (void)testADescriptionsStoreAddedAsynchronouslyIsReportedOnTheMainThread
+{
+    NSPersistentStoreCoordinator *psc = [[NSPersistentStoreCoordinator alloc]
+        initWithManagedObjectModel:[self libraryModel]];
+    NSPersistentStoreDescription *description = [[NSPersistentStoreDescription alloc] init];
+    [description setType:NSInMemoryStoreType];
+    [description setShouldAddStoreAsynchronously:YES];
+    __block BOOL called = NO;
+    __block BOOL onMainThread = NO;
+    __block NSUInteger storesThen = 0;
+
+    [psc addPersistentStoreWithDescription:description
+                         completionHandler:^(NSPersistentStoreDescription *added, NSError *error) {
+        called = YES;
+        onMainThread = [NSThread isMainThread];
+        storesThen = [[psc persistentStores] count];
+    }];
+    XCTAssertFalse(called);
+
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+    while (!called && [deadline timeIntervalSinceNow] > 0)
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+
+    XCTAssertTrue(called);
+    XCTAssertTrue(onMainThread);
+    XCTAssertEqual(storesThen, (NSUInteger)1);
+}
+
 /* Authors and their books (a novel is a book): attributes, a to-one, a
    to-many, and a subentity. */
 - (NSManagedObjectModel *)libraryModel

@@ -41,7 +41,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _configurationName=[name copy];
    _url=[url copy];
    _options=[options copy];
-   _isReadOnly=NO;
+   /* As on Apple: a store added with NSReadOnlyPersistentStoreOption is
+      read-only. */
+   _isReadOnly=[[options objectForKey:NSReadOnlyPersistentStoreOption] boolValue];
    _identifier=[[[NSUUID UUID] UUIDString] copy];
    
    return self;
@@ -92,7 +94,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setReadOnly:(BOOL)value {
-   NSUnimplementedMethod();
+   _isReadOnly=value;
 }
 
 -(void)setIdentifier:(NSString *)value {
