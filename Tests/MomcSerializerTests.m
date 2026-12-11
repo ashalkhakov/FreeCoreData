@@ -84,7 +84,7 @@ static NSString *const kRichModelXML = @""
 "    <memberEntity name=\"Author\"/>\n"
 "    <memberEntity name=\"FeaturedArticle\"/>\n"
 "  </configuration>\n"
-"  <fetchRequest name=\"LongArticles\" entity=\"Article\" predicateString=\"wordCount &gt; 100\" fetchLimit=\"5\" fetchBatchSize=\"20\" resultType=\"2\" includeSubentities=\"YES\" includePropertyValues=\"YES\" includesPendingChanges=\"YES\" returnDistinctResults=\"YES\"/>\n"
+"  <fetchRequest name=\"LongArticles\" entity=\"Article\" predicateString=\"wordCount &gt; 100\" fetchLimit=\"5\" fetchBatchSize=\"20\" resultType=\"2\" includeSubentities=\"YES\" includePropertyValues=\"YES\" returnObjectsAsFaults=\"NO\" includesPendingChanges=\"YES\" returnDistinctResults=\"YES\"/>\n"
 "</model>\n";
 
 @interface MomcSerializerTests : XCTestCase
@@ -269,8 +269,8 @@ static NSString *const kRichModelXML = @""
         [[[original fetchRequestTemplateForName:@"LongArticles"] predicate] predicateFormat]);
 
     /* Result shape, paging and the five flags (returnObjectsAsFaults is
-       absent from the fixture, so it must come back NO — Apple momc's
-       absent-means-NO convention). */
+       NO in the fixture, and is written as NO: left out it would come
+       back as a fetch request's default, YES). */
     XCTAssertEqual([template resultType], NSDictionaryResultType);
     XCTAssertEqual([template fetchBatchSize], (NSUInteger)20);
     XCTAssertTrue([template includesSubentities]);

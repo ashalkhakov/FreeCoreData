@@ -550,13 +550,22 @@ static NSManagedObjectModel *compileModelData(NSData *data,NSString *contentsPat
      case 2: [fetchRequest setResultType:NSDictionaryResultType]; break;
      default: [fetchRequest setResultType:NSManagedObjectResultType]; break;
     }
-    /* The template flags are explicit: like Apple's momc, an absent
-       attribute compiles as NO (the NSFetchRequest runtime defaults do
-       not apply to templates).  Note Xcode's inconsistent spellings. */
-    [fetchRequest setIncludesSubentities:boolAttr(fetchElement,@"includeSubentities")];
-    [fetchRequest setIncludesPropertyValues:boolAttr(fetchElement,@"includePropertyValues")];
-    [fetchRequest setReturnsObjectsAsFaults:boolAttr(fetchElement,@"returnObjectsAsFaults")];
-    [fetchRequest setIncludesPendingChanges:boolAttr(fetchElement,@"includesPendingChanges")];
+    /* A flag the file does not name is NSFetchRequest's own default, as
+       with Apple's momc, whose templates include subentities, property
+       values and pending changes and return faults unless told otherwise
+       (measured: NSFetchRequestFlags is 30 for a bare <fetchRequest>, 31
+       with returnDistinctResults="YES").  Apple's momc reads "YES" only
+       and so cannot turn a default off; "NO" is read here, which is what
+       ModelBuilder writes for a box unchecked.  Note Xcode's inconsistent
+       spellings. */
+    if(attr(fetchElement,@"includeSubentities")!=nil)
+     [fetchRequest setIncludesSubentities:boolAttr(fetchElement,@"includeSubentities")];
+    if(attr(fetchElement,@"includePropertyValues")!=nil)
+     [fetchRequest setIncludesPropertyValues:boolAttr(fetchElement,@"includePropertyValues")];
+    if(attr(fetchElement,@"returnObjectsAsFaults")!=nil)
+     [fetchRequest setReturnsObjectsAsFaults:boolAttr(fetchElement,@"returnObjectsAsFaults")];
+    if(attr(fetchElement,@"includesPendingChanges")!=nil)
+     [fetchRequest setIncludesPendingChanges:boolAttr(fetchElement,@"includesPendingChanges")];
     [fetchRequest setReturnsDistinctResults:boolAttr(fetchElement,@"returnDistinctResults")];
     [model setFetchRequestTemplate:fetchRequest forName:templateName];
    }
