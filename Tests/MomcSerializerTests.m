@@ -128,6 +128,55 @@ static NSString *const kRichModelXML = @""
     return model;
 }
 
+/* A model compiled as an XML property list is the same model: it is what
+   a reader without binary property lists (Cappuccino) is given. */
+- (void)testAModelCompiledAsXMLReadsBackTheSame
+{
+    NSManagedObjectModel *original = [self compileXML:kRichModelXML named:@"asXML"];
+    NSString *source = [self.scratchDir stringByAppendingPathComponent:@"asXML.xcdatamodel"];
+    NSString *xmlPath = [self.scratchDir stringByAppendingPathComponent:@"asXML.mom"];
+    NSString *binaryPath = [self.scratchDir stringByAppendingPathComponent:@"asBinary.mom"];
+    NSError *error = nil;
+
+    XCTAssertTrue([CDModelCompiler compileModelSourceAtPath:source
+                                                     toPath:xmlPath
+                                                     format:NSPropertyListXMLFormat_v1_0
+                                                      error:&error], @"%@", error);
+    XCTAssertTrue([CDModelCompiler compileModelSourceAtPath:source
+                                                     toPath:binaryPath
+                                                      error:&error], @"%@", error);
+
+    NSData *xml = [NSData dataWithContentsOfFile:xmlPath];
+    NSData *binary = [NSData dataWithContentsOfFile:binaryPath];
+    XCTAssertTrue([xml length] > 5 && memcmp([xml bytes], "<?xml", 5) == 0,
+                  @"an XML property list");
+    XCTAssertTrue([binary length] > 6 && memcmp([binary bytes], "bplist", 6) == 0,
+                  @"the binary one unless asked");
+
+    /* Read back, it is the model the binary archive gives.  (Not compared
+       with the model in memory: on GNUstep a function expression describes
+       itself otherwise once it has been archived, and a derived
+       attribute's hash with it, whatever the archive's format.) */
+    NSManagedObjectModel *read = [[NSManagedObjectModel alloc]
+        initWithContentsOfURL:[NSURL fileURLWithPath:xmlPath]];
+    NSManagedObjectModel *readBinary = [[NSManagedObjectModel alloc]
+        initWithContentsOfURL:[NSURL fileURLWithPath:binaryPath]];
+    XCTAssertNotNil(read);
+    XCTAssertNotNil(readBinary);
+    XCTAssertEqual([[read entities] count], [[original entities] count]);
+    for (NSEntityDescription *entity in [readBinary entities]) {
+        NSEntityDescription *readEntity = [[read entitiesByName] objectForKey:[entity name]];
+
+        XCTAssertEqual([[readEntity properties] count], [[entity properties] count], @"%@", [entity name]);
+        for (NSPropertyDescription *property in [entity properties])
+            XCTAssertEqualObjects([[[readEntity propertiesByName] objectForKey:[property name]] versionHash],
+                                  [property versionHash], @"%@.%@", [entity name], [property name]);
+    }
+    XCTAssertEqualObjects([read entityVersionHashesByName],
+                          [readBinary entityVersionHashesByName]);
+    XCTAssertEqualObjects([[[read entitiesByName] objectForKey:@"Article"] versionHashModifier], @"v2");
+}
+
 - (void)testRoundTripReproducesTheModel
 {
     NSManagedObjectModel *original = [self compileXML:kRichModelXML named:@"original"];

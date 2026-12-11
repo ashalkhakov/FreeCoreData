@@ -698,8 +698,10 @@ static NSManagedObjectModel *compileModel(NSString *xcdatamodelPath){
 @end
 
 /* Archived as Xcode compiles: no indexed flags, so that loading the model
-   adds no index beyond the ones it declares. */
-static void writeMom(NSManagedObjectModel *model,NSString *path){
+   adds no index beyond the ones it declares.  The archive is a property
+   list of the format asked for: the binary one Xcode writes, or XML for a
+   reader that has no other (Cappuccino). */
+static void writeMom(NSManagedObjectModel *model,NSString *path,NSPropertyListFormat format){
    NSData *data=nil;
 
    /* This port's CoreData only; Apple's archives as Apple's does. */
@@ -723,6 +725,7 @@ static void writeMom(NSManagedObjectModel *model,NSString *path){
    NSMutableData   *buffer=[NSMutableData data];
    NSKeyedArchiver *archiver=[[NSKeyedArchiver alloc] initForWritingWithMutableData:buffer];
 
+   [archiver setOutputFormat:format];
    @try {
       [archiver encodeObject:model forKey:@"root"];
       [archiver finishEncoding];
@@ -738,7 +741,12 @@ static void writeMom(NSManagedObjectModel *model,NSString *path){
             @"2026-07-30 or later",[exception reason]);
    }
 #else
-   data=[NSKeyedArchiver archivedDataWithRootObject:model];
+   NSKeyedArchiver *archiver=[[NSKeyedArchiver alloc] initRequiringSecureCoding:NO];
+
+   [archiver setOutputFormat:format];
+   [archiver encodeObject:model forKey:NSKeyedArchiveRootObjectKey];
+   [archiver finishEncoding];
+   data=[archiver encodedData];
 #endif
    if(omitsIndexedFlags)
     [NSPropertyDescription _setArchivesIndexedFlag:YES];
@@ -756,7 +764,7 @@ static NSDictionary *versionHashesForModel(NSManagedObjectModel *model){
    return hashes;
 }
 
-static void compileModelBundle(NSString *source,NSString *destination){
+static void compileModelBundle(NSString *source,NSString *destination,NSPropertyListFormat format){
    NSFileManager  *fileManager=[NSFileManager defaultManager];
    NSMutableArray *versions=[NSMutableArray array];
 
@@ -800,7 +808,7 @@ static void compileModelBundle(NSString *source,NSString *destination){
     NSManagedObjectModel *model=compileModel([source stringByAppendingPathComponent:version]);
 
     writeMom(model,[destination stringByAppendingPathComponent:
-        [baseName stringByAppendingPathExtension:@"mom"]]);
+        [baseName stringByAppendingPathExtension:@"mom"]],format);
     [allHashes setObject:versionHashesForModel(model) forKey:baseName];
    }
 
@@ -857,6 +865,16 @@ static NSError *errorFromException(NSException *exception){
 + (BOOL)compileModelSourceAtPath:(NSString *)sourcePath
                           toPath:(NSString *)destinationPath
                            error:(NSError **)error {
+   return [self compileModelSourceAtPath:sourcePath
+                                  toPath:destinationPath
+                                  format:NSPropertyListBinaryFormat_v1_0
+                                   error:error];
+}
+
++ (BOOL)compileModelSourceAtPath:(NSString *)sourcePath
+                          toPath:(NSString *)destinationPath
+                          format:(NSPropertyListFormat)format
+                           error:(NSError **)error {
    @try {
     BOOL isDirectory=NO;
 
@@ -865,9 +883,9 @@ static NSError *errorFromException(NSException *exception){
      failf(@"no model at %@",sourcePath);
 
     if([[sourcePath pathExtension] isEqualToString:@"xcdatamodel"])
-     writeMom(compileModel(sourcePath),destinationPath);
+     writeMom(compileModel(sourcePath),destinationPath,format);
     else if([[sourcePath pathExtension] isEqualToString:@"xcdatamodeld"])
-     compileModelBundle(sourcePath,destinationPath);
+     compileModelBundle(sourcePath,destinationPath,format);
     else
      failf(@"%@ is not a .xcdatamodeld or .xcdatamodel",sourcePath);
 
