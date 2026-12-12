@@ -323,6 +323,29 @@ static NSManagedObjectModel *derivedModel(BOOL countIsOptional)
                         versionHash]);
 }
 
+/* A derivation is part of its attribute's version hash, and a model read
+   back from its archive - as momc's output is - hashes as it did before:
+   a store's model is found among a bundle's versions by these hashes. */
+- (void)testADerivationsVersionHashSurvivesArchiving
+{
+    NSManagedObjectModel *model = derivedModel(YES);
+    NSManagedObjectModel *read = [NSKeyedUnarchiver unarchiveObjectWithData:
+        [NSKeyedArchiver archivedDataWithRootObject:model]];
+
+    XCTAssertEqualObjects([read entityVersionHashesByName],
+                          [model entityVersionHashesByName]);
+
+    NSDerivedAttributeDescription *upper =
+        derivedAttribute(@"x", NSStringAttributeType, uppercaseExpression(@"title"));
+    NSDerivedAttributeDescription *folded =
+        derivedAttribute(@"x", NSStringAttributeType, canonicalExpression(@"title"));
+    NSDerivedAttributeDescription *otherKey =
+        derivedAttribute(@"x", NSStringAttributeType, uppercaseExpression(@"name"));
+
+    XCTAssertNotEqualObjects([upper versionHash], [folded versionHash]);
+    XCTAssertNotEqualObjects([upper versionHash], [otherKey versionHash]);
+}
+
 /* ------------------------------------------------------------------ */
 #pragma mark - Copies and string transforms
 /* ------------------------------------------------------------------ */

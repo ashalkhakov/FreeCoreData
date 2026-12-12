@@ -14,7 +14,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <Foundation/Foundation.h>
-#include <dispatch/dispatch.h>
 
 @implementation NSPersistentContainer
 
@@ -112,50 +111,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _persistentStoreDescriptions=descriptions;
 }
 
--(void)_addStoreForDescription:(NSPersistentStoreDescription *)description
-             completionHandler:(void (^)(NSPersistentStoreDescription *,NSError *))handler {
-   NSMutableDictionary *options=[NSMutableDictionary dictionaryWithDictionary:[description options]];
-
-   if([description shouldMigrateStoreAutomatically])
-    [options setObject:[NSNumber numberWithBool:YES] forKey:NSMigratePersistentStoresAutomaticallyOption];
-   if([description shouldInferMappingModelAutomatically])
-    [options setObject:[NSNumber numberWithBool:YES] forKey:NSInferMappingModelAutomaticallyOption];
-
-   /* the default store directory may not exist yet */
-   NSURL *storeURL=[description URL];
-
-   if([storeURL isFileURL])
-    [[NSFileManager defaultManager]
-        createDirectoryAtPath:[[storeURL path] stringByDeletingLastPathComponent]
-  withIntermediateDirectories:YES
-                   attributes:nil
-                        error:NULL];
-
-   NSError *error=nil;
-   NSPersistentStore *store=[_persistentStoreCoordinator
-       addPersistentStoreWithType:[description type]
-                    configuration:[description configuration]
-                              URL:storeURL
-                          options:options
-                            error:&error];
-
-   handler(description,(store==nil)?error:nil);
-}
-
+/* Each store is its coordinator's to add, as the description says. */
 -(void)loadPersistentStoresWithCompletionHandler:(void (^)(NSPersistentStoreDescription *,NSError *))handler {
-   for(NSPersistentStoreDescription *description in _persistentStoreDescriptions){
-    if(![description shouldAddStoreAsynchronously]){
-     [self _addStoreForDescription:description completionHandler:handler];
-     continue;
-    }
-
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),^{
-      NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
-
-      [self _addStoreForDescription:description completionHandler:handler];
-      [pool release];
-     });
-   }
+   for(NSPersistentStoreDescription *description in _persistentStoreDescriptions)
+    [_persistentStoreCoordinator addPersistentStoreWithDescription:description completionHandler:handler];
 }
 
 -(NSManagedObjectContext *)newBackgroundContext {

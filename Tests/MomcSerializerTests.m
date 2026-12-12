@@ -84,7 +84,7 @@ static NSString *const kRichModelXML = @""
 "    <memberEntity name=\"Author\"/>\n"
 "    <memberEntity name=\"FeaturedArticle\"/>\n"
 "  </configuration>\n"
-"  <fetchRequest name=\"LongArticles\" entity=\"Article\" predicateString=\"wordCount &gt; 100\" fetchLimit=\"5\" fetchBatchSize=\"20\" resultType=\"2\" includeSubentities=\"YES\" includePropertyValues=\"YES\" includesPendingChanges=\"YES\" returnDistinctResults=\"YES\"/>\n"
+"  <fetchRequest name=\"LongArticles\" entity=\"Article\" predicateString=\"wordCount &gt; 100\" fetchLimit=\"5\" fetchBatchSize=\"20\" resultType=\"2\" includeSubentities=\"YES\" includePropertyValues=\"YES\" returnObjectsAsFaults=\"NO\" includesPendingChanges=\"YES\" returnDistinctResults=\"YES\"/>\n"
 "</model>\n";
 
 @interface MomcSerializerTests : XCTestCase
@@ -126,6 +126,55 @@ static NSString *const kRichModelXML = @""
     NSManagedObjectModel *model = [CDModelCompiler compileModelAtPath:modelDir error:&error];
     XCTAssertNotNil(model, @"compile of %@ failed: %@", name, error);
     return model;
+}
+
+/* A model compiled as an XML property list is the same model: it is what
+   a reader without binary property lists (Cappuccino) is given. */
+- (void)testAModelCompiledAsXMLReadsBackTheSame
+{
+    NSManagedObjectModel *original = [self compileXML:kRichModelXML named:@"asXML"];
+    NSString *source = [self.scratchDir stringByAppendingPathComponent:@"asXML.xcdatamodel"];
+    NSString *xmlPath = [self.scratchDir stringByAppendingPathComponent:@"asXML.mom"];
+    NSString *binaryPath = [self.scratchDir stringByAppendingPathComponent:@"asBinary.mom"];
+    NSError *error = nil;
+
+    XCTAssertTrue([CDModelCompiler compileModelSourceAtPath:source
+                                                     toPath:xmlPath
+                                                     format:NSPropertyListXMLFormat_v1_0
+                                                      error:&error], @"%@", error);
+    XCTAssertTrue([CDModelCompiler compileModelSourceAtPath:source
+                                                     toPath:binaryPath
+                                                      error:&error], @"%@", error);
+
+    NSData *xml = [NSData dataWithContentsOfFile:xmlPath];
+    NSData *binary = [NSData dataWithContentsOfFile:binaryPath];
+    XCTAssertTrue([xml length] > 5 && memcmp([xml bytes], "<?xml", 5) == 0,
+                  @"an XML property list");
+    XCTAssertTrue([binary length] > 6 && memcmp([binary bytes], "bplist", 6) == 0,
+                  @"the binary one unless asked");
+
+    /* Read back, it is the model the binary archive gives.  (Not compared
+       with the model in memory: on GNUstep a function expression describes
+       itself otherwise once it has been archived, and a derived
+       attribute's hash with it, whatever the archive's format.) */
+    NSManagedObjectModel *read = [[NSManagedObjectModel alloc]
+        initWithContentsOfURL:[NSURL fileURLWithPath:xmlPath]];
+    NSManagedObjectModel *readBinary = [[NSManagedObjectModel alloc]
+        initWithContentsOfURL:[NSURL fileURLWithPath:binaryPath]];
+    XCTAssertNotNil(read);
+    XCTAssertNotNil(readBinary);
+    XCTAssertEqual([[read entities] count], [[original entities] count]);
+    for (NSEntityDescription *entity in [readBinary entities]) {
+        NSEntityDescription *readEntity = [[read entitiesByName] objectForKey:[entity name]];
+
+        XCTAssertEqual([[readEntity properties] count], [[entity properties] count], @"%@", [entity name]);
+        for (NSPropertyDescription *property in [entity properties])
+            XCTAssertEqualObjects([[[readEntity propertiesByName] objectForKey:[property name]] versionHash],
+                                  [property versionHash], @"%@.%@", [entity name], [property name]);
+    }
+    XCTAssertEqualObjects([read entityVersionHashesByName],
+                          [readBinary entityVersionHashesByName]);
+    XCTAssertEqualObjects([[[read entitiesByName] objectForKey:@"Article"] versionHashModifier], @"v2");
 }
 
 - (void)testRoundTripReproducesTheModel
@@ -269,8 +318,8 @@ static NSString *const kRichModelXML = @""
         [[[original fetchRequestTemplateForName:@"LongArticles"] predicate] predicateFormat]);
 
     /* Result shape, paging and the five flags (returnObjectsAsFaults is
-       absent from the fixture, so it must come back NO — Apple momc's
-       absent-means-NO convention). */
+       NO in the fixture, and is written as NO: left out it would come
+       back as a fetch request's default, YES). */
     XCTAssertEqual([template resultType], NSDictionaryResultType);
     XCTAssertEqual([template fetchBatchSize], (NSUInteger)20);
     XCTAssertTrue([template includesSubentities]);

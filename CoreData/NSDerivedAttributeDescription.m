@@ -112,10 +112,50 @@ static NSString *canonicalString(NSString *value){
     _derivationExpression=value;
 }
 
+/* An expression as its parts say it - its type, a function's name and
+   arguments, a key path, a constant - for the version hash.  Foundation's
+   description of it is not stable, and neither is a function's name: the
+   same function is "uppercase:" or "uppercase" depending on how it was
+   made, and on GNUstep one read back from an archive gains the colon
+   ("now" becomes "now:").  A model's hashes would change by being
+   compiled and loaded, so the name is taken without it. */
+static NSString *CDExpressionHashForm(NSExpression *expression) {
+    if(expression==nil)
+     return @"";
+
+    switch([expression expressionType]){
+     case NSKeyPathExpressionType:
+      return [@"keypath:" stringByAppendingString:[expression keyPath]];
+
+     case NSFunctionExpressionType:{
+      NSMutableArray *arguments=[NSMutableArray array];
+      NSString       *function=[expression function];
+
+      if([function hasSuffix:@":"])
+       function=[function substringToIndex:[function length]-1];
+      for(NSExpression *argument in [expression arguments])
+       [arguments addObject:CDExpressionHashForm(argument)];
+      return [NSString stringWithFormat:@"function:%@(%@)",function,[arguments componentsJoinedByString:@","]];
+     }
+
+     case NSConstantValueExpressionType:
+      return [NSString stringWithFormat:@"constant:%@",[expression constantValue]];
+
+     case NSEvaluatedObjectExpressionType:
+      return @"self";
+
+     case NSVariableExpressionType:
+      return [@"variable:" stringByAppendingString:[expression variable]];
+
+     default:
+      return [expression description];
+    }
+}
+
 - (void) _appendVersionHashComponents: (NSMutableArray *) components {
     [super _appendVersionHashComponents:components];
     [components addObject:@"derived"];
-    [components addObject:(_derivationExpression!=nil)?[_derivationExpression description]:@""];
+    [components addObject:CDExpressionHashForm(_derivationExpression)];
 }
 
 @end

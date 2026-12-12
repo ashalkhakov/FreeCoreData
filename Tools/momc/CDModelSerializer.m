@@ -453,17 +453,13 @@ static NSString *serializeModel(NSManagedObjectModel *model,NSDictionary *entity
      setAttr(element,@"resultType",@"1");
     else if([request resultType]==NSDictionaryResultType)
      setAttr(element,@"resultType",@"2");
-    /* Template flags: like Apple's momc, written only when YES (an
-       absent attribute compiles as NO).  Xcode's spellings are
-       inconsistent; these match its files. */
-    if([request includesSubentities])
-     setAttr(element,@"includeSubentities",@"YES");
-    if([request includesPropertyValues])
-     setAttr(element,@"includePropertyValues",@"YES");
-    if([request returnsObjectsAsFaults])
-     setAttr(element,@"returnObjectsAsFaults",@"YES");
-    if([request includesPendingChanges])
-     setAttr(element,@"includesPendingChanges",@"YES");
+    /* Template flags, each written as it is: one left out would compile
+       as NSFetchRequest's default, which is YES for all but the last.
+       Xcode's spellings are inconsistent; these match its files. */
+    setAttr(element,@"includeSubentities",[request includesSubentities]?@"YES":@"NO");
+    setAttr(element,@"includePropertyValues",[request includesPropertyValues]?@"YES":@"NO");
+    setAttr(element,@"returnObjectsAsFaults",[request returnsObjectsAsFaults]?@"YES":@"NO");
+    setAttr(element,@"includesPendingChanges",[request includesPendingChanges]?@"YES":@"NO");
     if([request returnsDistinctResults])
      setAttr(element,@"returnDistinctResults",@"YES");
     [root addChild:element];

@@ -197,7 +197,7 @@ static NSString *const MBTestModelXML =
   adults.fetchBatchSize = 50;
   adults.includesSubentities = YES;
   adults.includesPropertyValues = YES;
-  adults.returnsObjectsAsFaults = NO;   /* NO = absent from the XML */
+  adults.returnsObjectsAsFaults = NO;   /* written: absent would be the default, YES */
   adults.includesPendingChanges = YES;  /* clamped: Apple refuses it with dictionary results */
   adults.returnsDistinctResults = YES;
   [self.editor.model setFetchRequestTemplate:adults forName:@"Adults"];
@@ -207,8 +207,9 @@ static NSString *const MBTestModelXML =
   for (NSString *flag in @[ @"includeSubentities=\"YES\"", @"includePropertyValues=\"YES\"",
                             @"returnDistinctResults=\"YES\"" ])
     XCTAssertTrue([xml rangeOfString:flag].location != NSNotFound, @"%@ (Xcode's inconsistent spelling)", flag);
-  XCTAssertTrue([xml rangeOfString:@"returnObjectsAsFaults"].location == NSNotFound, @"NO is left out, as momc does");
-  XCTAssertTrue([xml rangeOfString:@"includesPendingChanges"].location == NSNotFound);
+  for (NSString *flag in @[ @"returnObjectsAsFaults=\"NO\"", @"includesPendingChanges=\"NO\"" ])
+    XCTAssertTrue([xml rangeOfString:flag].location != NSNotFound,
+                  @"%@: a flag that is off is written, one left out being a fetch request's default", flag);
 
   NSFetchRequest *read = [[self recompiled] fetchRequestTemplateForName:@"Adults"];
   XCTAssertEqual(read.resultType, NSDictionaryResultType);

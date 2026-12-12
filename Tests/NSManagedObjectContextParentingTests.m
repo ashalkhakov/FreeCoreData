@@ -606,6 +606,18 @@ static NSManagedObjectModel *CDPOwnerModel(void)
    keeps object IDs, and the root save crashed writing the inverse.) */
 - (void)testChildSaveCarriesRelationshipsToTheStore
 {
+    [self checkChildSaveCarriesRelationshipsToAStoreOfType:NSSQLiteStoreType];
+}
+
+/* An atomic store gets a node for each inserted object: one that came
+   from a child is filled as one inserted here is. */
+- (void)testChildSaveCarriesRelationshipsToAnInMemoryStore
+{
+    [self checkChildSaveCarriesRelationshipsToAStoreOfType:NSInMemoryStoreType];
+}
+
+- (void)checkChildSaveCarriesRelationshipsToAStoreOfType:(NSString *)storeType
+{
     /* A two-entity model of its own: the shared fixture has none. */
     NSAttributeDescription *title = [[NSAttributeDescription alloc] init];
     [title setName:@"title"];
@@ -653,9 +665,10 @@ static NSManagedObjectModel *CDPOwnerModel(void)
         [NSString stringWithFormat:@"parenting-rel-%@.sqlite",
          [[NSProcessInfo processInfo] globallyUniqueString]]];
     NSError *err = nil;
-    XCTAssertNotNil([relPsc addPersistentStoreWithType:NSSQLiteStoreType
+    XCTAssertNotNil([relPsc addPersistentStoreWithType:storeType
                                          configuration:nil
-                                                   URL:[NSURL fileURLWithPath:relStorePath]
+                                                   URL:[storeType isEqualToString:NSInMemoryStoreType]
+                                                       ? nil : [NSURL fileURLWithPath:relStorePath]
                                                options:nil
                                                  error:&err], @"add store: %@", err);
 
@@ -678,6 +691,12 @@ static NSManagedObjectModel *CDPOwnerModel(void)
     XCTAssertTrue([child save:&err], @"child save: %@", err);
     XCTAssertTrue([root save:&err], @"root save: %@", err);
 
+    /* The saving context's own object reads its values back as saved. */
+    NSManagedObject *rootFolder = [[root executeFetchRequest:
+        [NSFetchRequest fetchRequestWithEntityName:@"Folder"] error:&err] lastObject];
+    [root refreshObject:rootFolder mergeChanges:NO];
+    XCTAssertEqualObjects([rootFolder valueForKey:@"title"], @"inbox");
+
     /* A fresh context reads it back from the store, both directions. */
     NSManagedObjectContext *reader = [[NSManagedObjectContext alloc]
         initWithConcurrencyType:NSMainQueueConcurrencyType];
@@ -692,6 +711,7 @@ static NSManagedObjectModel *CDPOwnerModel(void)
     XCTAssertEqual([fetchedItems count], (NSUInteger)1);
 
     NSManagedObject *fetchedItem = [fetchedItems anyObject];
+    XCTAssertEqualObjects([fetchedFolder valueForKey:@"title"], @"inbox");
     XCTAssertEqualObjects([fetchedItem valueForKey:@"text"], @"hello");
     XCTAssertEqualObjects([[fetchedItem valueForKey:@"folder"] objectID],
                           [fetchedFolder objectID],
