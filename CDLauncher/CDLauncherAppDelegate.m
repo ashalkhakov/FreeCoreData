@@ -148,7 +148,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [task setLaunchPath:executable];
     /* In the launcher's own look: the theme an installer gives the launcher
        is a default of its domain alone, which the app it starts does not
-       read (and is WinUXTheme on Windows). */
+       read (and is Vitre on Windows). */
     NSString *theme = [[NSUserDefaults standardUserDefaults] stringForKey:@"GSTheme"];
     if ([theme length])
         [task setArguments:@[ @"-GSTheme", theme ]];
