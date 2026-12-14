@@ -37,6 +37,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSAttributeDescription-Private.h"
 #import "NSDerivedAttributeDescription-Private.h"
 #import <CoreData/NSCompositeAttributeDescription.h>
+#import <CoreData/CDDistance.h>
 #import <CoreData/NSRelationshipDescription.h>
 #import <CoreData/CoreDataErrors.h>
 #import "CoreDataUtilities.h"
@@ -355,6 +356,71 @@ static NSString *sqlTypeForAttribute(NSAttributeDescription *attribute){
     default:
      return @"BLOB";
    }
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - Distances
+/* ------------------------------------------------------------------ */
+
+/* cd_distance(latitude1, longitude1, latitude2, longitude2): CDDistanceBetween
+   as SQL, registered on the store's connection so that a predicate over
+   the distance of a point (CDDistance.h) is asked in the database, with the
+   very arithmetic memory uses.  NULL when an argument is. */
+static void sqliteDistanceFunction(sqlite3_context *context,int count,sqlite3_value **values){
+   int i;
+
+   for(i=0;i<4;i++)
+    if(sqlite3_value_type(values[i])==SQLITE_NULL){
+     sqlite3_result_null(context);
+     return;
+    }
+
+   sqlite3_result_double(context,CDDistanceBetween(sqlite3_value_double(values[0]),sqlite3_value_double(values[1]),
+                                                   sqlite3_value_double(values[2]),sqlite3_value_double(values[3])));
+}
+
+/* A number as SQL writes it, exactly; nil for one SQL has no literal for. */
+static NSString *sqlDoubleLiteral(double value){
+   if(!isfinite(value))
+    return nil;
+   return [NSString stringWithFormat:@"%.17g",value];
+}
+
+/* The bounding box of the circle of radius metres around a point, as a
+   condition on its columns: rows outside it are farther, so it may be
+   added to a comparison that keeps only nearer ones, and a fetch index
+   over the columns serves it.  Slightly larger than the circle, so that
+   rounding never leaves a row out; without longitudes where the circle
+   reaches a pole or the 180th meridian, and nil where it covers the
+   Earth. */
+static NSString *distanceBoundingBox(NSString *latitudeColumn,NSString *longitudeColumn,double latitude,double longitude,double radius){
+   double angle=radius/CDDistanceEarthRadius;
+
+   if(!isfinite(angle) || angle<0 || angle>=M_PI/2 || !isfinite(latitude) || !isfinite(longitude))
+    return nil;
+
+   double degrees=180.0/M_PI;
+   double margin=1e-9;
+   double latitudeSpan=angle*degrees*(1+margin)+margin;
+   double minimumLatitude=latitude-latitudeSpan,maximumLatitude=latitude+latitudeSpan;
+   NSString *box=[NSString stringWithFormat:@"%@ BETWEEN %@ AND %@",latitudeColumn,sqlDoubleLiteral(minimumLatitude),sqlDoubleLiteral(maximumLatitude)];
+
+   if(minimumLatitude<=-90 || maximumLatitude>=90)
+    return box;
+
+   double cosine=cos(latitude/degrees);
+   double ratio=sin(angle)/cosine;
+
+   if(!(ratio<1))
+    return box;
+
+   double longitudeSpan=asin(ratio)*degrees*(1+margin)+margin;
+
+   if(longitude-longitudeSpan<-180 || longitude+longitudeSpan>180)
+    return box;
+
+   return [NSString stringWithFormat:@"%@ AND %@ BETWEEN %@ AND %@",box,longitudeColumn,
+                                     sqlDoubleLiteral(longitude-longitudeSpan),sqlDoubleLiteral(longitude+longitudeSpan)];
 }
 
 /* ------------------------------------------------------------------ */
@@ -1928,6 +1994,7 @@ static NSSet *columnsOfExistingTable(sqlite3 *database,NSString *table){
    }
 
    _database=database;
+   sqlite3_create_function(DATABASE,"cd_distance",4,SQLITE_UTF8|SQLITE_DETERMINISTIC,NULL,sqliteDistanceFunction,NULL,NULL);
 
    /* More than one connection can serve the same store file - a second
       coordinator in this process, or another process entirely (the
@@ -3707,6 +3774,90 @@ static BOOL countedCollection(NSExpression *expression,NSExpression **operand,NS
    return [NSString stringWithFormat:@"(%@ IS NOT NULL AND %@)",rows.ownerKey,clause];
 }
 
+/* Whether expression is the distance of a point from another
+   (CDDistance.h). */
+static BOOL isDistanceExpression(NSExpression *expression){
+   return [expression expressionType]==NSFunctionExpressionType && [[expression function] isEqualToString:CDDistanceFunctionName];
+}
+
+/* The SQL of a distance expression: the distance between the point the
+   operand names - a composite with latitude and longitude - and the
+   constant point of the arguments; its latitude and longitude columns,
+   and the constant point, into the rest.  nil when it does not translate. */
+-(NSString *)_distanceSQLOf:(NSExpression *)expression scope:(const CDPredicateScope *)scope
+                   latitude:(NSString **)latitudeColumn longitude:(NSString **)longitudeColumn
+                      point:(double *)point {
+   NSArray *arguments=[expression arguments];
+   CDKeyPath path;
+
+   if([arguments count]!=2 || !resolveKeyPathExpression(scope,[expression operand],&path))
+    return nil;
+
+   NSUInteger i;
+
+   for(i=0;i<2;i++){
+    NSExpression *argument=[arguments objectAtIndex:i];
+    id            value=([argument expressionType]==NSConstantValueExpressionType)?resolvedConstantValue([argument constantValue]):nil;
+
+    if(![value isKindOfClass:[NSNumber class]] || sqlDoubleLiteral([value doubleValue])==nil)
+     return nil;
+    point[i]=[value doubleValue];
+   }
+
+   NSString *columns[2];
+   NSArray  *names=[NSArray arrayWithObjects:@"latitude",@"longitude",nil];
+
+   for(i=0;i<2;i++){
+    CDKeyPath              element=path;
+    NSPropertyDescription *property=nil;
+
+    element.keys=[path.keys arrayByAddingObject:[names objectAtIndex:i]];
+    columns[i]=[self _columnForKeyPath:element scope:scope property:&property];
+    if(columns[i]==nil || ![property isKindOfClass:[NSAttributeDescription class]] ||
+       ([(NSAttributeDescription *)property attributeType]!=NSDoubleAttributeType && [(NSAttributeDescription *)property attributeType]!=NSFloatAttributeType))
+     return nil;
+   }
+
+   *latitudeColumn=columns[0];
+   *longitudeColumn=columns[1];
+   return [NSString stringWithFormat:@"cd_distance(%@, %@, %@, %@)",columns[0],columns[1],sqlDoubleLiteral(point[0]),sqlDoubleLiteral(point[1])];
+}
+
+/* A comparison of a distance, as a Double attribute's would be - nil, the
+   distance of a point without one, compares as nil does - and, where it
+   keeps only nearer rows, within the circle's bounding box. */
+-(NSString *)_translateDistanceOf:(NSExpression *)lhs operator:(NSPredicateOperatorType)operator rhs:(NSExpression *)rhs scope:(const CDPredicateScope *)scope bindings:(NSMutableArray *)bindings {
+   NSString *latitudeColumn=nil,*longitudeColumn=nil;
+   double    point[2];
+   NSString *distance=[self _distanceSQLOf:lhs scope:scope latitude:&latitudeColumn longitude:&longitudeColumn point:point];
+
+   if(distance==nil)
+    return nil;
+
+   NSString *clause=[self _clauseForColumn:distance property:elementAttribute(NSDoubleAttributeType) operator:operator options:0 rhs:rhs scope:scope bindings:bindings];
+
+   if(clause==nil)
+    return nil;
+
+   id radius=nil;
+
+   if((operator==NSLessThanPredicateOperatorType || operator==NSLessThanOrEqualToPredicateOperatorType) &&
+      [rhs expressionType]==NSConstantValueExpressionType)
+    radius=resolvedConstantValue([rhs constantValue]);
+   else if(operator==NSBetweenPredicateOperatorType && [rhs expressionType]==NSConstantValueExpressionType){
+    id bounds=resolvedConstantValue([rhs constantValue]);
+
+    if([bounds isKindOfClass:[NSArray class]] && [bounds count]==2)
+     radius=[bounds objectAtIndex:1];
+    if([radius isKindOfClass:[NSExpression class]])
+     radius=resolvedConstantValue([(NSExpression *)radius constantValue]);
+   }
+
+   NSString *box=[radius isKindOfClass:[NSNumber class]]?distanceBoundingBox(latitudeColumn,longitudeColumn,point[0],point[1],[radius doubleValue]):nil;
+
+   return (box!=nil)?[NSString stringWithFormat:@"(%@ AND %@)",box,clause]:clause;
+}
+
 -(NSString *)_translateComparisonPredicate:(NSComparisonPredicate *)comparison scope:(const CDPredicateScope *)scope bindings:(NSMutableArray *)bindings {
    NSComparisonPredicateModifier modifier=[comparison comparisonPredicateModifier];
 
@@ -3769,6 +3920,8 @@ static BOOL countedCollection(NSExpression *expression,NSExpression **operand,NS
 
     if(isCount)
      return clause;
+    if(isDistanceExpression(lhs))
+     return (options==0)?[self _translateDistanceOf:lhs operator:operator rhs:rhs scope:scope bindings:bindings]:nil;
    }
 
    CDKeyPath path;

@@ -388,3 +388,7 @@ NSManagedObjectModel *CDSQLTestModel(void)
 }
 
 @end
+
+#if !GNUSTEP
+#include "../../../CoreData/CDDistance.m"
+#endif

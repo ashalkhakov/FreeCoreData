@@ -24,6 +24,15 @@ The above copyright notice and this permission notice shall be included in all c
 #import <XCTest/XCTest.h>
 #import <CoreData/CoreData.h>
 #import <sqlite3.h>
+#if GNUSTEP
+#import <CoreData/CDDistance.h>
+
+@interface NSObject (CDAnswersInDatabase)
+- (BOOL)_answersFetchRequestInDatabase:(NSFetchRequest *)request;
+@end
+#else
+#import "../CoreData/CDDistance.h"
+#endif
 
 static NSAttributeDescription *attribute(NSString *name, NSAttributeType type)
 {
@@ -401,6 +410,41 @@ static NSDictionary *location(double latitude, double longitude)
                           ([NSArray arrayWithObjects:@"geneva", @"lausanne", nil]));
 }
 
+#pragma mark - Distances (CDDistance.h)
+
+/* The haversine formula on a sphere of 6 371 008.8 m, worked out apart. */
+- (void)testDistancesBetweenKnownPoints
+{
+    XCTAssertEqualWithAccuracy(CDDistanceBetween(46.52, 6.63, 46.2, 6.14), 51768.60918093736, 1e-6);
+    XCTAssertEqualWithAccuracy(CDDistanceBetween(46.52, 6.63, 47.37, 8.54), 173071.20075603257, 1e-6);
+    XCTAssertEqualWithAccuracy(CDDistanceBetween(0, 179.9, 0, -179.9), 22239.016046706758, 1e-6, @"across the 180th meridian");
+    XCTAssertEqualWithAccuracy(CDDistanceBetween(0, 0, 0, 180), 20015114.442035925, 1e-6, @"half way round");
+    XCTAssertEqual(CDDistanceBetween(46.52, 6.63, 46.52, 6.63), 0.0);
+}
+
+/* The function, evaluated in memory on both frameworks: nil for a place
+   without a location, which compares as nil does. */
+- (void)testTheDistanceEvaluatesInMemory
+{
+    NSManagedObjectContext *context = [self context];
+    [self populatePlacesIn:context];
+    NSArray *places = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Place"] error:NULL];
+    NSString *fromLausanne = @"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63)";
+    NSArray *(^names)(NSString *) = ^(NSString *format) {
+        NSPredicate *predicate = [NSPredicate predicateWithFormat:[NSString stringWithFormat:format, fromLausanne]];
+        return [[[places filteredArrayUsingPredicate:predicate] valueForKey:@"name"] sortedArrayUsingSelector:@selector(compare:)];
+    };
+
+    XCTAssertEqualObjects(names(@"%@ < 100000"), ([NSArray arrayWithObjects:@"geneva", @"lausanne", nil]));
+    XCTAssertEqualObjects(names(@"%@ > 100000"), [NSArray arrayWithObject:@"zurich"]);
+    XCTAssertEqualObjects(names(@"%@ != 51768"), ([NSArray arrayWithObjects:@"geneva", @"lausanne", @"nowhere", @"zurich", nil]));
+    XCTAssertEqualObjects(names(@"%@ == nil"), [NSArray arrayWithObject:@"nowhere"]);
+
+    NSExpression *expression = CDDistanceExpression(@"location", 46.52, 6.63);
+    NSManagedObject *geneva = [[places filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"name == 'geneva'"]] lastObject];
+    XCTAssertEqualWithAccuracy([[expression expressionValueWithObject:geneva context:nil] doubleValue], 51768.60918093736, 1e-6);
+}
+
 #if GNUSTEP
 
 #pragma mark - The port's own: the atomic stores keep composites
@@ -426,6 +470,80 @@ static NSDictionary *location(double latitude, double longitude)
     [self populatePlacesIn:context];
     XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.latitude > 46.3" arguments:nil sortedBy:@"location.latitude" ascending:YES in:context],
                           ([NSArray arrayWithObjects:@"lausanne", @"zurich", nil]));
+}
+
+#pragma mark - The port's own: distances asked in SQL
+
+- (void)populateFarPlacesIn:(NSManagedObjectContext *)context
+{
+    [self insertPlace:@"east" location:location(0, 179.9) into:context];
+    [self insertPlace:@"west" location:location(0, -179.9) into:context];
+    [self insertPlace:@"pole-a" location:location(89.9, 0) into:context];
+    [self insertPlace:@"pole-b" location:location(89.9, 180) into:context];
+    XCTAssertTrue([context save:NULL]);
+}
+
+/* What the fetch answers is what memory says, and it is answered in SQL. */
+- (void)assertPlacesMatching:(NSString *)format are:(NSArray *)expected in:(NSManagedObjectContext *)context
+{
+    NSPredicate *predicate = [NSPredicate predicateWithFormat:format];
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Place"];
+    [request setPredicate:predicate];
+    NSArray *found = [[[context executeFetchRequest:request error:NULL] valueForKey:@"name"] sortedArrayUsingSelector:@selector(compare:)];
+    NSArray *all = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Place"] error:NULL];
+    NSArray *inMemory = [[[all filteredArrayUsingPredicate:predicate] valueForKey:@"name"] sortedArrayUsingSelector:@selector(compare:)];
+
+    XCTAssertEqualObjects(found, expected, @"%@", format);
+    XCTAssertEqualObjects(inMemory, expected, @"%@ in memory", format);
+    id store = [[[context persistentStoreCoordinator] persistentStores] firstObject];
+    XCTAssertTrue([store _answersFetchRequestInDatabase:request], @"%@", format);
+}
+
+- (void)testDistancePredicatesAreAskedInSQL
+{
+    NSManagedObjectContext *context = [self context];
+    [self populatePlacesIn:context];
+    [self populateFarPlacesIn:context];
+    NSManagedObjectContext *reader = [self context];
+    NSString *from = @"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63)";
+
+    [self assertPlacesMatching:[from stringByAppendingString:@" < 100000"] are:([NSArray arrayWithObjects:@"geneva", @"lausanne", nil]) in:reader];
+    [self assertPlacesMatching:[from stringByAppendingString:@" <= 100000 AND name != 'lausanne'"] are:[NSArray arrayWithObject:@"geneva"] in:reader];
+    [self assertPlacesMatching:[from stringByAppendingString:@" BETWEEN {100000, 200000}"] are:[NSArray arrayWithObject:@"zurich"] in:reader];
+    [self assertPlacesMatching:[@"100000 > " stringByAppendingString:from] are:([NSArray arrayWithObjects:@"geneva", @"lausanne", nil]) in:reader];
+    [self assertPlacesMatching:[from stringByAppendingString:@" == nil"] are:[NSArray arrayWithObject:@"nowhere"] in:reader];
+    [self assertPlacesMatching:[NSString stringWithFormat:@"%@ != 51768 AND %@ > 1000000", from, from]
+                           are:([NSArray arrayWithObjects:@"east", @"pole-a", @"pole-b", @"west", nil]) in:reader];
+
+    /* The bounding box minds the 180th meridian and the pole. */
+    [self assertPlacesMatching:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 0, 179.9) < 50000"
+                           are:([NSArray arrayWithObjects:@"east", @"west", nil]) in:reader];
+    [self assertPlacesMatching:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 89.9, 0) < 50000"
+                           are:([NSArray arrayWithObjects:@"pole-a", @"pole-b", nil]) in:reader];
+}
+
+/* The nearest first: a dictionary request sorted by its distance. */
+- (void)testTheNearestComeFirst
+{
+    NSManagedObjectContext *context = [self context];
+    [self populatePlacesIn:context];
+    NSExpressionDescription *distance = [[NSExpressionDescription alloc] init];
+    [distance setName:@"distance"];
+    [distance setExpression:CDDistanceExpression(@"location", 46.52, 6.63)];
+    [distance setExpressionResultType:NSDoubleAttributeType];
+
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Place"];
+    [request setResultType:NSDictionaryResultType];
+    [request setPropertiesToFetch:[NSArray arrayWithObjects:@"name", distance, nil]];
+    [request setPredicate:[NSPredicate predicateWithFormat:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63) < 500000"]];
+    [request setSortDescriptors:[NSArray arrayWithObject:[NSSortDescriptor sortDescriptorWithKey:@"distance" ascending:YES]]];
+    [request setFetchLimit:2];
+
+    NSManagedObjectContext *reader = [self context];
+    NSError *error = nil;
+    NSArray *rows = [reader executeFetchRequest:request error:&error];
+    XCTAssertEqualObjects([rows valueForKey:@"name"], ([NSArray arrayWithObjects:@"lausanne", @"geneva", nil]), @"%@", error);
+    XCTAssertEqualWithAccuracy([[[rows lastObject] objectForKey:@"distance"] doubleValue], 51768.60918093736, 1e-6);
 }
 
 #endif
