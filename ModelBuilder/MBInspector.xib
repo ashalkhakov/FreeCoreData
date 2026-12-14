@@ -2329,7 +2329,7 @@
                                                                                 <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES" />
                                                                                 <subviews>
                                                                                     <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="K32-ci-lbl">
-                                                                                        <rect key="frame" x="-2" y="66" width="120" height="16" />
+                                                                                        <rect key="frame" x="-2" y="66" width="240" height="16" />
                                                                                         <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES" />
                                                                                         <textFieldCell key="cell" controlSize="large" lineBreakMode="clipping" title="Composite Attribute" id="K31-ci-lcl">
                                                                                             <font key="font" metaFont="system" />
