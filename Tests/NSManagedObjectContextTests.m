@@ -681,6 +681,77 @@ static NSArray *RegistrationTestFetch(NSManagedObjectContext *context)
     XCTAssertEqualObjects([[context objectWithID:revertedID] valueForKey:@"name"], @"item 0");
 }
 
+/* What a save deleted it lets go of, and does not tell of again: no
+   objects-did-change notification follows the save, as on Apple.  (An
+   observer that takes updated objects in was handed the deleted ones,
+   with no context.) */
+- (void)testASavesDeletionsAreNotToldOfAfterwardsAsUpdated
+{
+    NSEntityDescription *folder = [[NSEntityDescription alloc] init];
+    [folder setName:@"Folder"];
+    [folder setManagedObjectClassName:@"NSManagedObject"];
+    NSEntityDescription *note = [[NSEntityDescription alloc] init];
+    [note setName:@"Note"];
+    [note setManagedObjectClassName:@"NSManagedObject"];
+    NSAttributeDescription *folderName = [[NSAttributeDescription alloc] init];
+    [folderName setName:@"name"];
+    [folderName setAttributeType:NSStringAttributeType];
+    [folderName setOptional:YES];
+    NSAttributeDescription *noteName = [folderName copy];
+    NSRelationshipDescription *notes = [[NSRelationshipDescription alloc] init];
+    [notes setName:@"notes"];
+    [notes setDestinationEntity:note];
+    [notes setMaxCount:0];
+    [notes setOptional:YES];
+    [notes setDeleteRule:NSCascadeDeleteRule];
+    NSRelationshipDescription *inFolder = [[NSRelationshipDescription alloc] init];
+    [inFolder setName:@"folder"];
+    [inFolder setDestinationEntity:folder];
+    [inFolder setMaxCount:1];
+    [inFolder setOptional:YES];
+    [inFolder setDeleteRule:NSNullifyDeleteRule];
+    [notes setInverseRelationship:inFolder];
+    [inFolder setInverseRelationship:notes];
+    [folder setProperties:@[ folderName, notes ]];
+    [note setProperties:@[ noteName, inFolder ]];
+    NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+    [model setEntities:@[ folder, note ]];
+    NSPersistentStoreCoordinator *psc = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+    [psc addPersistentStoreWithType:NSInMemoryStoreType configuration:nil URL:nil options:nil error:NULL];
+    NSManagedObjectContext *context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
+    [context setPersistentStoreCoordinator:psc];
+
+    NSManagedObject *f = [NSEntityDescription insertNewObjectForEntityForName:@"Folder" inManagedObjectContext:context];
+    [f setValue:@"F" forKey:@"name"];
+    NSManagedObject *n = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:context];
+    [n setValue:@"N" forKey:@"name"];
+    [n setValue:f forKey:@"folder"];
+    NSError *error = nil;
+    XCTAssertTrue([context save:&error], @"%@", error);
+
+    [context deleteObject:f];
+    [context processPendingChanges];
+
+    NSMutableArray *posted = [NSMutableArray array];
+    id observer = [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSManagedObjectContextObjectsDidChangeNotification
+                    object:context
+                     queue:nil
+                usingBlock:^(NSNotification *notification) {
+        [posted addObject:[notification userInfo]];
+    }];
+
+    XCTAssertTrue([context save:&error], @"%@", error);
+    XCTAssertNil([f managedObjectContext]);
+    XCTAssertNil([n managedObjectContext]);
+    [context processPendingChanges];
+
+    XCTAssertEqual([posted count], (NSUInteger)0, @"%@", posted);
+    XCTAssertEqual([[context updatedObjects] count], (NSUInteger)0);
+    XCTAssertFalse([context hasChanges]);
+    [[NSNotificationCenter defaultCenter] removeObserver:observer];
+}
+
 - (void)testStringConstantsHaveCoreDataValues
 {
     NSDictionary *expected = @{
