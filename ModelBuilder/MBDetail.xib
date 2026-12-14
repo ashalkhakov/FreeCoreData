@@ -29,6 +29,10 @@
                 <outlet property="fetchIndexElementTable" destination="F01-fx-tbl" id="F46-fx-own" />
                 <outlet property="fetchIndexElementsInspector" destination="F26-fx-sec" id="F47-fx-own" />
                 <outlet property="fetchIndexInspectorContainer" destination="F25-fx-ctr" id="F48-fx-own" />
+                <outlet property="compositeElementSegmentedControl" destination="C21-cp-seg" id="C45-cp-own" />
+                <outlet property="compositeElementTable" destination="C01-cp-tbl" id="C46-cp-own" />
+                <outlet property="compositeElementsInspector" destination="C26-cp-sec" id="C47-cp-own" />
+                <outlet property="compositeInspectorContainer" destination="C25-cp-ctr" id="C48-cp-own" />
             </connections>
         </customObject>
         <customObject id="-1" userLabel="First Responder" customClass="FirstResponder" />
@@ -168,6 +172,33 @@
                                                                     </userDefinedRuntimeAttributes>
                                                                     <connections>
                                                                         <outlet property="body" destination="F24-fx-bdy" id="F29-fx-bdo" />
+                                                                    </connections>
+                                                                </customView>
+                                                            </subviews>
+                                                        </customView>
+                                                    </subviews>
+                                                </view>
+                                            </tabViewItem>
+                                            <tabViewItem label="Composite" identifier="5" id="C27-cp-tbi">
+                                                <view key="view" id="C28-cp-pgv">
+                                                    <rect key="frame" x="0" y="0" width="534" height="766" />
+                                                    <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES" />
+                                                    <subviews>
+                                                        <customView fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="C25-cp-ctr" customClass="JUInspectorViewContainer">
+                                                            <rect key="frame" x="17" y="17" width="500" height="746" />
+                                                            <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES" />
+                                                            <subviews>
+                                                                <customView fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="C26-cp-sec" userLabel="Elements" customClass="JUInspectorView">
+                                                                    <rect key="frame" x="0" y="0" width="300" height="120" />
+                                                                    <autoresizingMask key="autoresizingMask" widthSizable="YES" />
+                                                                    <userDefinedRuntimeAttributes>
+                                                                        <userDefinedRuntimeAttribute type="string" keyPath="name" value="Elements" />
+                                                                        <userDefinedRuntimeAttribute type="number" keyPath="index">
+                                                                            <integer key="value" value="0" />
+                                                                        </userDefinedRuntimeAttribute>
+                                                                    </userDefinedRuntimeAttributes>
+                                                                    <connections>
+                                                                        <outlet property="body" destination="C24-cp-bdy" id="C29-cp-bdo" />
                                                                     </connections>
                                                                 </customView>
                                                             </subviews>
@@ -797,6 +828,91 @@
                     </segmentedCell>
                     <connections>
                         <action selector="fetchIndexElementSegmentClicked:" target="-2" id="F23-fx-act" />
+                    </connections>
+                </segmentedControl>
+            </subviews>
+        </customView>
+        <!-- A composite's page: its elements -->
+        <customView id="C24-cp-bdy" userLabel="Composite Elements">
+            <rect key="frame" x="0" y="0" width="326" height="236" />
+            <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES" />
+            <subviews>
+                <scrollView horizontalLineScroll="24" horizontalPageScroll="10" verticalLineScroll="24" verticalPageScroll="10" usesPredominantAxisScrolling="NO" id="C17-cp-scr">
+                    <rect key="frame" x="0" y="30" width="326" height="206" />
+                    <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES" />
+                    <clipView key="contentView" drawsBackground="NO" id="C18-cp-clp">
+                        <rect key="frame" x="1" y="1" width="324" height="204" />
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES" />
+                        <subviews>
+                            <tableView verticalHuggingPriority="750" allowsExpansionToolTips="YES" columnAutoresizingStyle="lastColumnOnly" columnReordering="NO" multipleSelection="NO" autosaveColumns="NO" rowHeight="24" headerView="C02-cp-hdr" id="C01-cp-tbl">
+                                <rect key="frame" x="0" y="0" width="324" height="176" />
+                                <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES" />
+                                <size key="intercellSpacing" width="17" height="0.0" />
+                                <color key="backgroundColor" name="controlBackgroundColor" catalog="System" colorSpace="catalog" />
+                                <color key="gridColor" name="gridColor" catalog="System" colorSpace="catalog" />
+                                <tableColumns>
+                                    <tableColumn identifier="name" width="150" minWidth="40" maxWidth="1000" id="C04-cp-col">
+                                    <tableHeaderCell key="headerCell" lineBreakMode="truncatingTail" borderStyle="border" title="Attribute">
+                                        <color key="textColor" name="headerTextColor" catalog="System" colorSpace="catalog" />
+                                        <color key="backgroundColor" name="headerColor" catalog="System" colorSpace="catalog" />
+                                    </tableHeaderCell>
+                                    <textFieldCell key="dataCell" lineBreakMode="truncatingTail" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" title="Text Cell" id="C05-cp-tcl">
+                                        <font key="font" metaFont="system" />
+                                        <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog" />
+                                        <color key="backgroundColor" name="controlBackgroundColor" catalog="System" colorSpace="catalog" />
+                                    </textFieldCell>
+                                    <tableColumnResizingMask key="resizingMask" resizeWithTable="YES" userResizable="YES" />
+                                </tableColumn>
+                                    <tableColumn identifier="type" width="160" minWidth="40" maxWidth="1000" id="C08-cp-col">
+                                        <tableHeaderCell key="headerCell" lineBreakMode="truncatingTail" borderStyle="border" title="Type">
+                                            <color key="textColor" name="headerTextColor" catalog="System" colorSpace="catalog" />
+                                            <color key="backgroundColor" name="headerColor" catalog="System" colorSpace="catalog" />
+                                        </tableHeaderCell>
+                                        <popUpButtonCell key="dataCell" type="bevel" bezelStyle="regularSquare" alignment="left" lineBreakMode="truncatingTail" imageScaling="proportionallyDown" inset="2" arrowPosition="arrowAtCenter" preferredEdge="maxY" id="C09-cp-pcl">
+                                            <behavior key="behavior" lightByBackground="YES" lightByGray="YES" />
+                                            <font key="font" metaFont="system" />
+                                            <menu key="menu" id="C10-cp-mnu">
+                                                <items>
+                                                    <menuItem title="Item" id="C07-cp-itm" />
+                                                </items>
+                                            </menu>
+                                        </popUpButtonCell>
+                                        <tableColumnResizingMask key="resizingMask" resizeWithTable="YES" userResizable="YES" />
+                                    </tableColumn>
+                                </tableColumns>
+                                <connections>
+                                    <outlet property="dataSource" destination="-2" id="C15-cp-dsr" />
+                                    <outlet property="delegate" destination="-2" id="C16-cp-dlg" />
+                                </connections>
+                            </tableView>
+                        </subviews>
+                        <nil key="backgroundColor" />
+                    </clipView>
+                    <scroller key="horizontalScroller" hidden="YES" wantsLayer="YES" verticalHuggingPriority="750" horizontal="YES" id="C19-cp-hsc">
+                        <rect key="frame" x="1" y="190" width="324" height="15" />
+                        <autoresizingMask key="autoresizingMask" />
+                    </scroller>
+                    <scroller key="verticalScroller" hidden="YES" wantsLayer="YES" verticalHuggingPriority="750" horizontal="NO" id="C20-cp-vsc">
+                        <rect key="frame" x="310" y="29" width="15" height="176" />
+                        <autoresizingMask key="autoresizingMask" />
+                    </scroller>
+                    <tableHeaderView key="headerView" wantsLayer="YES" id="C02-cp-hdr">
+                        <rect key="frame" x="0" y="0" width="324" height="28" />
+                        <autoresizingMask key="autoresizingMask" />
+                    </tableHeaderView>
+                </scrollView>
+                <segmentedControl verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="C21-cp-seg">
+                    <rect key="frame" x="0" y="3" width="69" height="21" />
+                    <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES" />
+                    <segmentedCell key="cell" controlSize="small" borderStyle="border" alignment="left" style="smallSquare" trackingMode="momentary" id="C22-cp-sgc">
+                        <font key="font" metaFont="smallSystem" />
+                        <segments>
+                            <segment image="NSAddTemplate" width="32" />
+                            <segment image="NSRemoveTemplate" width="32" tag="1" />
+                        </segments>
+                    </segmentedCell>
+                    <connections>
+                        <action selector="compositeElementSegmentClicked:" target="-2" id="C23-cp-act" />
                     </connections>
                 </segmentedControl>
             </subviews>

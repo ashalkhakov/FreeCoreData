@@ -35,6 +35,11 @@ NSString *const MBModelEditorSelectionDidChangeNotification = @"MBModelEditorSel
   return [self selectionOfKind:MBSelectionFetchRequest entityName:nil name:name configurationName:nil];
 }
 
++ (instancetype)compositeNamed:(NSString *)name
+{
+  return [self selectionOfKind:MBSelectionComposite entityName:nil name:name configurationName:nil];
+}
+
 + (instancetype)configurationNamed:(NSString *)name
 {
   return [self selectionOfKind:MBSelectionConfiguration entityName:nil name:nil configurationName:name];
@@ -75,6 +80,7 @@ static BOOL MBSameString(NSString *a, NSString *b)
 @implementation MBModelEditor {
   NSManagedObjectModel *_model;
   NSMutableDictionary *_entityLayouts;
+  NSDictionary *_composites;
 
   /* Undo bookkeeping (see "Undo" below): how deep -beginEdit: calls are
      nested, whether the outermost one has opened its undo group yet, the
@@ -91,6 +97,7 @@ static BOOL MBSameString(NSString *a, NSString *b)
 
 @synthesize model = _model;
 @synthesize entityLayouts = _entityLayouts;
+@synthesize composites = _composites;
 
 - (instancetype)initWithUndoManager:(NSUndoManager *)undoManager
 {
@@ -98,6 +105,7 @@ static BOOL MBSameString(NSString *a, NSString *b)
   if (!self) return nil;
   _undoManager = undoManager;
   _entityLayouts = [NSMutableDictionary dictionary];
+  _composites = @{};
   NSEntityDescription *entity = [[NSEntityDescription alloc] init];
   entity.name = @"Entity";
   entity.managedObjectClassName = @"NSManagedObject";
@@ -229,6 +237,7 @@ static NSMutableDictionary *layoutsFromContentsXML(NSString *xml)
 {
   return [CDModelSerializer contentsXMLForModel:_model
                                   entityLayouts:_entityLayouts
+                                     composites:_composites
                                           error:error];
 }
 
@@ -236,8 +245,11 @@ static NSMutableDictionary *layoutsFromContentsXML(NSString *xml)
 {
   NSManagedObjectModel *model = [CDModelCompiler compileModelContentsXML:xml error:error];
   if (!model) return NO;
+  NSDictionary *composites = [CDModelCompiler compositesOfModelContentsXML:xml error:error];
+  if (!composites) return NO;
   _model = model;
   _entityLayouts = layoutsFromContentsXML(xml);
+  _composites = [composites copy];
   [self noteModelChanged];
   return YES;
 }
@@ -246,6 +258,7 @@ static NSMutableDictionary *layoutsFromContentsXML(NSString *xml)
 {
   _model = model;
   _entityLayouts = [layouts mutableCopy];
+  [self syncCompositeAttributes];
   [self noteModelChanged];
 }
 
@@ -445,6 +458,7 @@ static void MBSetPropertiesKeepingIndexes(NSEntityDescription *entity, NSArray *
   [[self inverse] adoptModel:self.model layouts:[self.entityLayouts copy]];
   _model = model;
   _entityLayouts = [layouts mutableCopy];
+  [self syncCompositeAttributes];
   [self noteModelChanged];
   [self endEdit];
 }
@@ -470,6 +484,198 @@ static void MBSetPropertiesKeepingIndexes(NSEntityDescription *entity, NSArray *
     return NO;
   }
   [self adoptModel:result.model layouts:layoutsFromContentsXML(result.contentsXML)];
+  return YES;
+}
+
+#pragma mark - Composites
+
+static NSString *MBUniqueName(NSString *base, NSArray *names);
+
+NSAttributeDescription *MBAttributeLike(NSAttributeDescription *attribute, Class cls)
+{
+  NSAttributeDescription *like = [[cls alloc] init];
+  like.name = attribute.name;
+  if (![like isKindOfClass:[NSCompositeAttributeDescription class]] &&
+      attribute.attributeType != NSCompositeAttributeType)
+    like.attributeType = attribute.attributeType;
+  like.optional = attribute.isOptional;
+  like.transient = attribute.isTransient;
+  /* A composite's default is a dictionary (Apple's throws on another),
+     a plain attribute's is not. */
+  BOOL toComposite = [like isKindOfClass:[NSCompositeAttributeDescription class]];
+  if (toComposite == [attribute.defaultValue isKindOfClass:[NSDictionary class]])
+    like.defaultValue = attribute.defaultValue;
+  like.userInfo = attribute.userInfo;
+  like.versionHashModifier = attribute.versionHashModifier;
+  like.renamingIdentifier = attribute.renamingIdentifier;
+  [like setValidationPredicates:attribute.validationPredicates
+         withValidationWarnings:attribute.validationWarnings];
+  like.allowsExternalBinaryDataStorage = attribute.allowsExternalBinaryDataStorage;
+  like.preservesValueInHistoryOnDeletion = attribute.preservesValueInHistoryOnDeletion;
+  if (attribute.attributeType == NSTransformableAttributeType) {
+    if (attribute.valueTransformerName) like.valueTransformerName = attribute.valueTransformerName;
+    if (attribute.attributeValueClassName) like.attributeValueClassName = attribute.attributeValueClassName;
+  }
+  [CDModelCompiler setAttribute:like usesScalarValueType:[CDModelCompiler attributeUsesScalarValueType:attribute]];
+  NSString *composite = [CDModelCompiler compositeNameOfAttribute:attribute];
+  if (composite) [CDModelCompiler setAttribute:like compositeName:composite];
+  if ([attribute isKindOfClass:[NSCompositeAttributeDescription class]] &&
+      [like isKindOfClass:[NSCompositeAttributeDescription class]])
+    [(NSCompositeAttributeDescription *)like setElements:[(NSCompositeAttributeDescription *)attribute elements]];
+  return like;
+}
+
+- (NSArray *)compositeNames
+{
+  return [[_composites allKeys] sortedArrayUsingSelector:@selector(compare:)];
+}
+
+/* depth: the composites being resolved, which a composite holding itself
+   would meet again. */
+- (NSArray *)resolvedElementsOfCompositeNamed:(NSString *)name within:(NSSet *)open
+{
+  if ([open containsObject:name]) return @[];
+  NSSet *inner = [open setByAddingObject:name];
+  NSMutableArray *elements = [NSMutableArray array];
+  for (NSAttributeDescription *element in _composites[name]) {
+    BOOL composite = [element isKindOfClass:[NSCompositeAttributeDescription class]];
+    NSAttributeDescription *like = MBAttributeLike(element, [element class]);
+    if (composite) {
+      NSString *inside = [CDModelCompiler compositeNameOfAttribute:element];
+      if (inside && _composites[inside])
+        [(NSCompositeAttributeDescription *)like
+            setElements:[self resolvedElementsOfCompositeNamed:inside within:inner]];
+    }
+    [elements addObject:like];
+  }
+  return elements;
+}
+
+- (NSArray *)resolvedElementsOfCompositeNamed:(NSString *)name
+{
+  return [self resolvedElementsOfCompositeNamed:name within:[NSSet set]];
+}
+
+/* Each composite attribute given the elements of the composite it names. */
+- (void)syncCompositeAttributes
+{
+  for (NSEntityDescription *entity in _model.entities)
+    for (NSPropertyDescription *property in [CDModelCompiler declaredPropertiesOfEntity:entity]) {
+      if (![property isKindOfClass:[NSCompositeAttributeDescription class]]) continue;
+      NSString *name = [CDModelCompiler compositeNameOfAttribute:(NSAttributeDescription *)property];
+      if (name && _composites[name])
+        [(NSCompositeAttributeDescription *)property
+            setElements:[self resolvedElementsOfCompositeNamed:name]];
+    }
+}
+
+- (NSArray *)usesOfCompositeNamed:(NSString *)name
+{
+  NSMutableArray *uses = [NSMutableArray array];
+  for (NSEntityDescription *entity in [self sortedEntities])
+    for (NSPropertyDescription *property in [CDModelCompiler declaredPropertiesOfEntity:entity])
+      if ([property isKindOfClass:[NSCompositeAttributeDescription class]] &&
+          [[CDModelCompiler compositeNameOfAttribute:(NSAttributeDescription *)property] isEqualToString:name])
+        [uses addObject:[NSString stringWithFormat:@"%@.%@", entity.name, property.name]];
+  for (NSString *other in [self compositeNames])
+    for (NSAttributeDescription *element in _composites[other])
+      if ([element isKindOfClass:[NSCompositeAttributeDescription class]] &&
+          [[CDModelCompiler compositeNameOfAttribute:element] isEqualToString:name])
+        [uses addObject:[NSString stringWithFormat:@"%@.%@", other, element.name]];
+  return uses;
+}
+
+- (void)setComposites:(NSDictionary *)composites
+{
+  [self beginEdit:nil];
+  [[self inverse] setComposites:_composites];
+  _composites = [composites copy] ?: @{};
+  [self syncCompositeAttributes];
+  [self noteModelChanged];
+  [self endEdit];
+}
+
+- (void)setElements:(NSArray *)elements ofCompositeNamed:(NSString *)name
+{
+  if (!name.length) return;
+  NSMutableDictionary *composites = [_composites mutableCopy];
+  if (elements) composites[name] = [elements copy];
+  else [composites removeObjectForKey:name];
+  [self setComposites:composites];
+}
+
+- (NSString *)addCompositeNamedLike:(NSString *)base
+{
+  NSString *name = MBUniqueName(base.length ? base : @"Composite", [_composites allKeys]);
+  [self beginEdit:@"Add Composite Attribute"];
+  [self setElements:@[] ofCompositeNamed:name];
+  [self endEdit];
+  return name;
+}
+
+- (NSString *)addComposite
+{
+  return [self addCompositeNamedLike:@"Composite"];
+}
+
+static BOOL MBFail(NSError **error, NSString *message)
+{
+  if (error)
+    *error = [NSError errorWithDomain:@"MBModelEditor" code:1
+                             userInfo:@{ NSLocalizedDescriptionKey : message }];
+  return NO;
+}
+
+- (BOOL)removeCompositeNamed:(NSString *)name error:(NSError **)error
+{
+  if (!_composites[name]) return MBFail(error, [NSString stringWithFormat:@"There is no composite %@.", name]);
+  NSArray *uses = [self usesOfCompositeNamed:name];
+  if (uses.count)
+    return MBFail(error, [NSString stringWithFormat:@"%@ is used by %@.", name,
+                                                    [uses componentsJoinedByString:@", "]]);
+  [self beginEdit:@"Remove Composite Attribute"];
+  [self setElements:nil ofCompositeNamed:name];
+  if (_selection.kind == MBSelectionComposite && [_selection.name isEqualToString:name])
+    self.selection = nil;
+  [self endEdit];
+  return YES;
+}
+
+- (BOOL)renameCompositeNamed:(NSString *)name to:(NSString *)newName error:(NSError **)error
+{
+  if (!_composites[name]) return MBFail(error, [NSString stringWithFormat:@"There is no composite %@.", name]);
+  if (!newName.length || [newName isEqualToString:name]) return YES;
+  if (_composites[newName])
+    return MBFail(error, [NSString stringWithFormat:@"There is a composite %@ already.", newName]);
+  [self beginEdit:@"Rename Composite Attribute"];
+  /* What is made from it names it anew: the attributes, and the elements
+     of other composites (new objects, as an edited element is). */
+  for (NSEntityDescription *entity in _model.entities)
+    for (NSPropertyDescription *property in [CDModelCompiler declaredPropertiesOfEntity:entity])
+      if ([property isKindOfClass:[NSCompositeAttributeDescription class]] &&
+          [[CDModelCompiler compositeNameOfAttribute:(NSAttributeDescription *)property] isEqualToString:name])
+        [CDModelCompiler setAttribute:(NSAttributeDescription *)property compositeName:newName];
+  NSMutableDictionary *composites = [NSMutableDictionary dictionary];
+  for (NSString *key in _composites) {
+    NSMutableArray *elements = [NSMutableArray array];
+    for (NSAttributeDescription *element in _composites[key]) {
+      if ([element isKindOfClass:[NSCompositeAttributeDescription class]] &&
+          [[CDModelCompiler compositeNameOfAttribute:element] isEqualToString:name]) {
+        NSAttributeDescription *renamed = MBAttributeLike(element, [element class]);
+        [CDModelCompiler setAttribute:renamed compositeName:newName];
+        [elements addObject:renamed];
+      } else {
+        [elements addObject:element];
+      }
+    }
+    composites[[key isEqualToString:name] ? newName : key] = elements;
+  }
+  [self setComposites:composites];
+  /* Undone first: the names put back, then the composites. */
+  [[self inverse] renameCompositeNamed:newName to:name error:NULL];
+  if (_selection.kind == MBSelectionComposite && [_selection.name isEqualToString:name])
+    self.selection = [MBSelection compositeNamed:newName];
+  [self endEdit];
   return YES;
 }
 

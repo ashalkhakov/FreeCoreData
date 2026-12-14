@@ -2,7 +2,8 @@
    sections in collapsible JUInspectorViews.  An entity's attributes and
    relationships, each with +/− underneath; a fetch request's entity and
    predicate (the predicate editor, or its text); a configuration's
-   entities, ticked when they belong to it; a fetch index's elements.
+   entities, ticked when they belong to it; a fetch index's elements; a
+   composite's elements, named and typed in place.
    A row picked here is the model editor's selection.
 
    Copyright (c) 2026 the GNUstep CoreData port contributors.
@@ -46,6 +47,11 @@
 @property (nonatomic, strong) IBOutlet JUInspectorView *fetchIndexElementsInspector;
 @property (nonatomic, strong) IBOutlet NSTableView *fetchIndexElementTable;
 @property (nonatomic, strong) IBOutlet NSSegmentedControl *fetchIndexElementSegmentedControl;
+/* A composite's page */
+@property (nonatomic, strong) IBOutlet JUInspectorViewContainer *compositeInspectorContainer;
+@property (nonatomic, strong) IBOutlet JUInspectorView *compositeElementsInspector;
+@property (nonatomic, strong) IBOutlet NSTableView *compositeElementTable;
+@property (nonatomic, strong) IBOutlet NSSegmentedControl *compositeElementSegmentedControl;
 
 /* What the page shows, as it is now. */
 - (void)reload;
@@ -57,6 +63,8 @@
 /* The bar's +/−: an attribute, or a relationship while one is selected. */
 - (IBAction)propertySegmentClicked:(id)sender;
 - (IBAction)fetchIndexElementSegmentClicked:(id)sender;
+/* + adds an element to the composite, − removes the selected one. */
+- (IBAction)compositeElementSegmentClicked:(id)sender;
 /* The fetch request's entity, or its predicate (the editor's or the text's). */
 - (IBAction)inspectorChanged:(id)sender;
 - (IBAction)predicateSourceToggled:(id)sender;

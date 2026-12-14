@@ -62,6 +62,13 @@ extern NSString * const CDModelCompilerErrorDomain;
 + (NSManagedObjectModel *)compileModelContentsXML:(NSString *)xml
                                             error:(NSError **)error;
 
+/* The <composite> elements of a contents XML, compiled: name -> its
+   elements (NSAttributeDescriptions), those no attribute uses included.
+   An editor keeps them beside the model, which holds a composite only
+   inside the attributes made from it. */
++ (NSDictionary *)compositesOfModelContentsXML:(NSString *)xml
+                                         error:(NSError **)error;
+
 /* Schema vocabulary, for tooling that presents it (the ModelBuilder
    editor): Xcode's attribute type spellings in menu order, and the
    mapping to/from NSAttributeType.  attributeTypeNamed: returns

@@ -214,6 +214,7 @@ static const CGFloat MBUSourceListMinimum = 160;
 - (IBAction)addFetchRequest:(id)sender { [self.sourceListController addFetchRequest:sender]; }
 - (IBAction)addConfiguration:(id)sender { [self.sourceListController addConfiguration:sender]; }
 - (IBAction)addFetchIndex:(id)sender { [self.sourceListController addFetchIndex:sender]; }
+- (IBAction)addComposite:(id)sender { [self.sourceListController addComposite:sender]; }
 - (IBAction)removeEntity:(id)sender { [self.sourceListController removeEntity:sender]; }
 - (IBAction)addAttribute:(id)sender { [self.detailController addAttribute:sender]; }
 - (IBAction)addRelationship:(id)sender { [self.detailController addRelationship:sender]; }

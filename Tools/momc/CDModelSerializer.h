@@ -35,6 +35,15 @@ extern NSString * const CDModelSerializerErrorDomain;
 + (NSString *)contentsXMLForModel:(NSManagedObjectModel *)model
                             error:(NSError **)error;
 
+/* composites (optional): name -> elements, the model's <composite>
+   elements as an editor keeps them (see +[CDModelCompiler
+   compositesOfModelContentsXML:error:]).  Each is written, used or not,
+   and a composite attribute naming one is written as made from it. */
++ (NSString *)contentsXMLForModel:(NSManagedObjectModel *)model
+                    entityLayouts:(NSDictionary *)entityLayouts
+                       composites:(NSDictionary *)composites
+                            error:(NSError **)error;
+
 /* momc's reverse gear: turns a compiled artifact back into editable
    source.
      Model.momd -> Model.xcdatamodeld  (every version, .xccurrentversion)

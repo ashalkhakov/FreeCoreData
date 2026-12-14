@@ -256,7 +256,7 @@ no arguments to choose, or name one directly.
   SQLite store gives each element a column of its own (`ZLATITUDE`), so
   `location.latitude` works in a predicate and a sort descriptor, in SQL. `momc` reads
   and writes Xcode's `<composite>` elements. Unlike Apple's, the XML and in-memory stores
-  keep them too. ModelBuilder keeps a model's composites but cannot edit them yet.
+  keep them too. ModelBuilder edits them: see its README.
 - Distances: `CDDistanceExpression(@"location", 46.52, 6.63)` (`CoreData/CDDistance.h`) is
   the distance in metres from a point to a composite with `latitude` and `longitude`
   elements, as `FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63)`. It

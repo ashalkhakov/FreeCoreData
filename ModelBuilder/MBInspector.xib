@@ -94,6 +94,10 @@
                 <outlet property="relationshipController" destination="mb-ec-relationship" id="mb-ec-relationship-o" />
                 <outlet property="fetchController" destination="mb-ec-fetch" id="mb-ec-fetch-o" />
                 <outlet property="fetchIndexController" destination="mb-ec-index" id="mb-ec-index-o" />
+                <outlet property="compositeController" destination="mb-ec-composite" id="mb-ec-composite-o" />
+                <outlet property="compositePopup" destination="K60-ci-pop" id="K61-ci-out" />
+                <outlet property="compositeNameField" destination="K35-ci-fld" id="K65-ci-out" />
+                <outlet property="compositeUsesField" destination="K40-ci-fld" id="K66-ci-out" />
             </connections>
         </customObject>
         <customObject id="-1" userLabel="First Responder" customClass="FirstResponder" />
@@ -105,6 +109,7 @@
         <objectController objectClassName="MBRelationshipEditor" editable="YES" id="mb-ec-relationship" userLabel="Relationship Editor" />
         <objectController objectClassName="MBFetchEditor" editable="YES" id="mb-ec-fetch" userLabel="Fetch Request Editor" />
         <objectController objectClassName="MBFetchIndexEditor" editable="YES" id="mb-ec-index" userLabel="Fetch Index Editor" />
+        <objectController objectClassName="MBCompositeEditor" editable="YES" id="mb-ec-composite" userLabel="Composite Editor" />
         <!-- The inspector: Identity and the Data Model pages (MBInspectorViewController) -->
         <customView id="5Tw-ek-czW">
             <rect key="frame" x="711" y="0.0" width="289" height="700" />
@@ -1557,6 +1562,40 @@
                                                                                                     </subviews>
                                                                                                 </view>
                                                                                             </tabViewItem>
+                                                                                        <tabViewItem label="Composite" identifier="" id="K50-ci-tbi">
+                                                                                                <view key="view" id="K51-ci-pgv">
+                                                                                                    <rect key="frame" x="0.0" y="0.0" width="267" height="140" />
+                                                                                                    <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES" />
+                                                                                                    <subviews>
+                                                                                                        <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="K52-ci-lbl">
+                                                                                                            <rect key="frame" x="-2" y="121" width="85" height="14" />
+                                                                                                            <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES" />
+                                                                                                            <textFieldCell key="cell" controlSize="small" lineBreakMode="clipping" alignment="right" title="Composite" id="K53-ci-lcl">
+                                                                                                                <font key="font" metaFont="smallSystem" />
+                                                                                                                <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog" />
+                                                                                                                <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog" />
+                                                                                                            </textFieldCell>
+                                                                                                        </textField>
+                                                                                                        <popUpButton verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="K60-ci-pop">
+                                                                                                            <rect key="frame" x="85" y="110" width="176" height="34" />
+                                                                                                            <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES" />
+                                                                                                            <popUpButtonCell key="cell" type="push" title="Item 1" bezelStyle="rounded" alignment="left" controlSize="small" lineBreakMode="truncatingTail" state="on" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" selectedItem="K63-ci-itm" id="K62-ci-pcl">
+                                                                                                                <behavior key="behavior" lightByBackground="YES" lightByGray="YES" />
+                                                                                                                <font key="font" metaFont="smallSystem" />
+                                                                                                                <menu key="menu" id="K64-ci-mnu">
+                                                                                                                    <items>
+                                                                                                                        <menuItem title="Item 1" state="on" id="K63-ci-itm" />
+                                                                                                                    </items>
+                                                                                                                </menu>
+                                                                                                            </popUpButtonCell>
+                                                                                                            <connections>
+                                                                                                                <binding destination="mb-ec-attribute" name="contentValues" keyPath="content.compositeNames" id="mb-bd-080" />
+                                                                                                                <binding destination="mb-ec-attribute" name="selectedValue" keyPath="content.compositeName" id="mb-bd-081" />
+                                                                                                            </connections>
+                                                                                                        </popUpButton>
+                                                                                                    </subviews>
+                                                                                                </view>
+                                                                                            </tabViewItem>
                                                                                         </tabViewItems>
                                                                                     </tabView>
                                                                                     <box verticalHuggingPriority="750" fixedFrame="YES" boxType="separator" translatesAutoresizingMaskIntoConstraints="NO" id="Eqw-hG-LJd">
@@ -2273,6 +2312,75 @@
                                                                                                     <bool key="NSValidatesImmediately" value="YES" />
                                                                                                 </dictionary>
                                                                                             </binding>
+                                                                                        </connections>
+                                                                                    </textField>
+                                                                                </subviews>
+                                                                            </customView>
+                                                                        </subviews>
+                                                                    </view>
+                                                                </tabViewItem>
+                                                                <tabViewItem label="Composite Inspector" identifier="" id="K43-ci-tbi">
+                                                                    <view key="view" id="K44-ci-pgv">
+                                                                        <rect key="frame" x="0" y="0" width="267" height="680" />
+                                                                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES" />
+                                                                        <subviews>
+                                                                            <customView fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="K30-ci-grp">
+                                                                                <rect key="frame" x="6" y="592" width="261" height="82" />
+                                                                                <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES" />
+                                                                                <subviews>
+                                                                                    <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="K32-ci-lbl">
+                                                                                        <rect key="frame" x="-2" y="66" width="120" height="16" />
+                                                                                        <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES" />
+                                                                                        <textFieldCell key="cell" controlSize="large" lineBreakMode="clipping" title="Composite Attribute" id="K31-ci-lcl">
+                                                                                            <font key="font" metaFont="system" />
+                                                                                            <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog" />
+                                                                                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog" />
+                                                                                        </textFieldCell>
+                                                                                    </textField>
+                                                                                    <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="K34-ci-lbl">
+                                                                                        <rect key="frame" x="-2" y="39" width="92" height="14" />
+                                                                                        <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES" />
+                                                                                        <textFieldCell key="cell" controlSize="small" lineBreakMode="clipping" title="Name" id="K33-ci-lcl" alignment="right">
+                                                                                            <font key="font" metaFont="smallSystem" />
+                                                                                            <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog" />
+                                                                                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog" />
+                                                                                        </textFieldCell>
+                                                                                    </textField>
+                                                                                    <textField focusRingType="none" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="K35-ci-fld">
+                                                                                        <rect key="frame" x="96" y="36" width="160" height="19" />
+                                                                                        <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES" />
+                                                                                        <textFieldCell key="cell" controlSize="small" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" borderStyle="bezel" placeholderString="Name" drawsBackground="YES" id="K36-ci-fcl">
+                                                                                            <font key="font" metaFont="smallSystem" />
+                                                                                            <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog" />
+                                                                                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog" />
+                                                                                        </textFieldCell>
+                                                                                        <connections>
+                                                                                            <binding destination="mb-ec-composite" name="value" keyPath="content.name" id="mb-bd-078">
+                                                                                                <dictionary key="options">
+                                                                                                    <bool key="NSValidatesImmediately" value="YES" />
+                                                                                                </dictionary>
+                                                                                            </binding>
+                                                                                        </connections>
+                                                                                    </textField>
+                                                                                    <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="K39-ci-lbl">
+                                                                                        <rect key="frame" x="-2" y="12" width="92" height="14" />
+                                                                                        <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES" />
+                                                                                        <textFieldCell key="cell" controlSize="small" lineBreakMode="clipping" title="Used By" id="K38-ci-lcl" alignment="right">
+                                                                                            <font key="font" metaFont="smallSystem" />
+                                                                                            <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog" />
+                                                                                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog" />
+                                                                                        </textFieldCell>
+                                                                                    </textField>
+                                                                                    <textField focusRingType="none" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="K40-ci-fld">
+                                                                                        <rect key="frame" x="96" y="9" width="160" height="19" />
+                                                                                        <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES" />
+                                                                                        <textFieldCell key="cell" controlSize="small" scrollable="YES" lineBreakMode="clipping" selectable="YES" sendsActionOnEndEditing="YES" id="K41-ci-fcl">
+                                                                                            <font key="font" metaFont="smallSystem" />
+                                                                                            <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog" />
+                                                                                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog" />
+                                                                                        </textFieldCell>
+                                                                                        <connections>
+                                                                                            <binding destination="mb-ec-composite" name="value" keyPath="content.usesDescription" id="mb-bd-079" />
                                                                                         </connections>
                                                                                     </textField>
                                                                                 </subviews>

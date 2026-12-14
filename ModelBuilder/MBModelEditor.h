@@ -29,7 +29,8 @@ typedef NS_ENUM(NSInteger, MBSelectionKind) {
   MBSelectionRelationship,
   MBSelectionFetchRequest,
   MBSelectionConfiguration,
-  MBSelectionFetchIndex
+  MBSelectionFetchIndex,
+  MBSelectionComposite
 };
 
 /* What is selected, by name, so that it outlives the model being
@@ -50,7 +51,16 @@ typedef NS_ENUM(NSInteger, MBSelectionKind) {
 + (instancetype)entityNamed:(NSString *)name;
 + (instancetype)fetchRequestNamed:(NSString *)name;
 + (instancetype)configurationNamed:(NSString *)name;
++ (instancetype)compositeNamed:(NSString *)name;
 @end
+
+/* A new attribute description like `attribute`, of `cls` (a composite's,
+   a plain one's): its name, type (but a composite's), flags, default
+   (a dictionary for a composite only),
+   validation, versioning, user info and momc's metadata (the composite
+   it is made from, scalar).  Apple's -copy would copy, this port's gives
+   the same object. */
+NSAttributeDescription *MBAttributeLike(NSAttributeDescription *attribute, Class cls);
 
 @interface MBModelEditor : NSObject
 
@@ -88,6 +98,29 @@ typedef NS_ENUM(NSInteger, MBSelectionKind) {
 
 - (NSArray *)sortedEntities;       /* the model's entities, by name */
 - (NSArray *)configurationNames;   /* sorted */
+
+/* The model's composites (its <composite> elements): name -> elements,
+   kept beside the model, which has a composite only inside the
+   attributes made from it.  Each composite attribute's elements are
+   those of the composite it names, kept so through every change. */
+@property (nonatomic, copy, readonly) NSDictionary *composites;
+- (NSArray *)compositeNames;       /* sorted */
+/* The elements of a composite, new objects, those of a composite inside
+   it too: what an attribute made from it is given. */
+- (NSArray *)resolvedElementsOfCompositeNamed:(NSString *)name;
+/* What is made from a composite: "Entity.attribute" for an attribute,
+   "Composite.element" for an element of another composite. */
+- (NSArray *)usesOfCompositeNamed:(NSString *)name;
+/* Composites, as structural changes that record their own inverses.
+   Setting them replaces them all (an element edited is a new array).
+   Add returns the new one's name; remove refuses one that is used;
+   rename refuses a name taken, and renames what is made from it. */
+- (void)setComposites:(NSDictionary *)composites;
+- (void)setElements:(NSArray *)elements ofCompositeNamed:(NSString *)name;
+- (NSString *)addComposite;
+- (NSString *)addCompositeNamedLike:(NSString *)base;
+- (BOOL)removeCompositeNamed:(NSString *)name error:(NSError **)error;
+- (BOOL)renameCompositeNamed:(NSString *)name to:(NSString *)newName error:(NSError **)error;
 
 /* Says the model changed (MBModelEditorDidChangeNotification), now or,
    inside an edit, when it ends. */

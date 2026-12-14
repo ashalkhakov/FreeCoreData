@@ -180,6 +180,15 @@ void MBReloadProperties(NSObject *object, Class root);
 /* What the Derived tick's tool tip says. */
 @property (nonatomic, copy, readonly) NSString *derivationToolTip;
 
+/* A composite attribute's composite, one of compositeNames (empty for
+   another type).  Choosing the Composite type makes the attribute one,
+   replacing the description object: made from the first composite, or
+   from a new one named after it when the model has none.  Choosing
+   another type makes it plain again. */
+@property (nonatomic, copy) NSString *compositeName;
+@property (nonatomic, copy, readonly) NSArray *compositeNames;
+@property (nonatomic, readonly, getter=isComposite) BOOL composite;
+
 @property (nonatomic, copy) NSString *renamingIdentifier;
 
 /* usesScalarValueType (codegen metadata; see CDModelCompiler). */
@@ -292,5 +301,33 @@ void MBReloadProperties(NSObject *object, Class root);
 @property (nonatomic, copy, readonly) NSDictionary *row;
 @property (nonatomic, copy) NSString *name;              /* unique in the entity; the selection follows */
 @property (nonatomic, copy) NSString *predicateFormat;   /* the partial predicate; empty for none */
+
+@end
+
+/* ---------------------------------------------------------------- */
+
+/* One of the model's composites (see MBModelEditor's composites): its
+   name and its elements, each element's change one undo step that every
+   attribute made from it follows. */
+@interface MBCompositeEditor : MBEditor
+
++ (instancetype)editorForCompositeNamed:(NSString *)name modelEditor:(MBModelEditor *)modelEditor;
+
+@property (nonatomic, copy) NSString *name;   /* validated rename; the selection follows */
+@property (nonatomic, copy, readonly) NSArray *elements;
+/* What an element may be: the plain types a value of a composite can
+   have (not Undefined, Transformable or Composite). */
+@property (nonatomic, copy, readonly) NSArray *elementTypeNames;
+/* What is made from it, for the inspector: "Place.location, ...", or
+   "Nothing yet". */
+@property (nonatomic, copy, readonly) NSString *usesDescription;
+
+/* A new element ("attribute", a String), returning its name. */
+- (NSString *)addElement;
+- (void)removeElementAtIndex:(NSUInteger)index;
+/* Refusing (lastError, NO) an empty name or one another element has. */
+- (BOOL)setName:(NSString *)name ofElementAtIndex:(NSUInteger)index;
+/* Refusing a type that is not one of elementTypeNames; drops the default. */
+- (BOOL)setTypeName:(NSString *)typeName ofElementAtIndex:(NSUInteger)index;
 
 @end

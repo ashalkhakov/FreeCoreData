@@ -955,6 +955,44 @@ static NSError *errorFromException(NSException *exception){
    }
 }
 
++ (NSDictionary *)compositesOfModelContentsXML:(NSString *)xml
+                                         error:(NSError **)error {
+   @try {
+    NSData *data=[xml dataUsingEncoding:NSUTF8StringEncoding];
+
+    if(data==nil)
+     failf(@"model contents are not encodable as UTF-8");
+
+    NSError       *xmlError=nil;
+    NSXMLDocument *document=[[NSXMLDocument alloc] initWithData:data options:0 error:&xmlError];
+
+    if(document==nil)
+     failf(@"cannot parse the model contents: %@",[xmlError localizedDescription]);
+
+    NSMutableDictionary *composites=[NSMutableDictionary dictionary];
+
+    for(NSXMLElement *compositeElement in [[document rootElement] elementsForName:@"composite"]){
+     if(attr(compositeElement,@"name")==nil)
+      failf(@"(in-memory contents): <composite> without a name");
+     [composites setObject:compositeElement forKey:attr(compositeElement,@"name")];
+    }
+
+    NSMutableDictionary *result=[NSMutableDictionary dictionary];
+
+    for(NSString *name in [composites allKeys])
+     if(![name hasSuffix:@".elements"])
+      [result setObject:[elementsOfComposite(name,composites,@"(in-memory contents)") copy] forKey:name];
+    return result;
+   }
+   @catch(NSException *exception) {
+    if(![[exception name] isEqualToString:CDModelCompilerException])
+     @throw;
+    if(error!=NULL)
+     *error=errorFromException(exception);
+    return nil;
+   }
+}
+
 + (NSManagedObjectModel *)compileModelContentsXML:(NSString *)xml
                                             error:(NSError **)error {
    @try {
@@ -977,7 +1015,7 @@ static NSError *errorFromException(NSException *exception){
    return [NSArray arrayWithObjects:
        @"Undefined",@"Integer 16",@"Integer 32",@"Integer 64",
        @"Decimal",@"Double",@"Float",@"String",@"Boolean",
-       @"Date",@"Binary",@"UUID",@"URI",@"Transformable",nil];
+       @"Date",@"Binary",@"UUID",@"URI",@"Transformable",@"Composite",nil];
 }
 
 + (NSInteger)attributeTypeNamed:(NSString *)name {
