@@ -1,7 +1,7 @@
 /* ModelBuilder — the inspector (MBInspector.xib): a DMTabBar over the
    Identity page (the model version's identifier) and the Data Model page,
    one page of it for each kind of selection (an entity, an attribute, a
-   relationship, a fetch request, a fetch index), each with its own user
+   relationship, a fetch request, a fetch index, a composite), each with its own user
    info table and versioning fields.  It shows the model editor's
    selection: each page's fields are bound in the XIB to its editor
    controller (an NSObjectController there), whose content is the
@@ -44,6 +44,12 @@ typedef NS_ENUM(NSInteger, MBInspectorPage) {
 @property (nonatomic, strong) IBOutlet NSObjectController *relationshipController;
 @property (nonatomic, strong) IBOutlet NSObjectController *fetchController;
 @property (nonatomic, strong) IBOutlet NSObjectController *fetchIndexController;
+@property (nonatomic, strong) IBOutlet NSObjectController *compositeController;
+/* A composite attribute's composite, on its type's page. */
+@property (nonatomic, strong) IBOutlet NSPopUpButton *compositePopup;
+/* A composite's page: its name, and what is made from it. */
+@property (nonatomic, strong) IBOutlet NSTextField *compositeNameField;
+@property (nonatomic, strong) IBOutlet NSTextField *compositeUsesField;
 
 @property (nonatomic, strong) IBOutlet NSButton *abstractCheckbox;
 @property (nonatomic, strong) IBOutlet NSView *textPromptView;

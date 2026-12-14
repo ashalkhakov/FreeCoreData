@@ -693,6 +693,12 @@ static BOOL MBValidatePredicate(id *value, NSError **error)
   NSInteger type = [CDModelCompiler attributeTypeNamed:typeName];
   NSAttributeDescription *attribute = self.attribute;
   if (type < 0 || (NSAttributeType)type == attribute.attributeType) return;
+  /* To or from a composite: another description object. */
+  if ((NSAttributeType)type == NSCompositeAttributeType ||
+      attribute.attributeType == NSCompositeAttributeType) {
+    [self replaceWithType:(NSAttributeType)type];
+    return;
+  }
   id oldType = self.typeName, oldDefault = self.defaultValueObject;
   id oldExternal = self.storedAllowsExternalBinaryDataStorage;
   [_modelEditor beginEdit:nil];   /* several inverses, one step */
@@ -709,6 +715,56 @@ static BOOL MBValidatePredicate(id *value, NSError **error)
   [self didChange:@"storedAllowsExternalBinaryDataStorage" from:oldExternal];
   [self didChange:@"typeName" from:oldType];
   [_modelEditor endEdit];
+}
+
+- (void)replaceWithType:(NSAttributeType)type
+{
+  NSAttributeDescription *attribute = self.attribute;
+  if (type == NSCompositeAttributeType && self.isDerived) {
+    [self failWith:@"A derived attribute cannot be a composite."];
+    return;
+  }
+  [_modelEditor beginEdit:@"Edit Attribute"];
+  NSAttributeDescription *replacement;
+  if (type == NSCompositeAttributeType) {
+    NSString *composite = [_modelEditor compositeNames].firstObject;
+    if (!composite) {
+      NSString *base = [[_name substringToIndex:1] uppercaseString];
+      composite = [_modelEditor addCompositeNamedLike:[base stringByAppendingString:[_name substringFromIndex:1]]];
+    }
+    replacement = MBAttributeLike(attribute, [NSCompositeAttributeDescription class]);   /* no default: Apple's refuses even nil */
+    replacement.allowsExternalBinaryDataStorage = NO;
+    [CDModelCompiler setAttribute:replacement compositeName:composite];
+    [(NSCompositeAttributeDescription *)replacement
+        setElements:[_modelEditor resolvedElementsOfCompositeNamed:composite]];
+  } else {
+    replacement = MBAttributeLike(attribute, [NSAttributeDescription class]);
+    replacement.attributeType = type;
+    [CDModelCompiler setAttribute:replacement compositeName:nil];
+  }
+  [_modelEditor replaceProperty:attribute withProperty:replacement];   /* undo puts this one back */
+  [_modelEditor endEdit];
+}
+
+- (BOOL)isComposite { return [self.attribute isKindOfClass:[NSCompositeAttributeDescription class]]; }
+
+- (NSArray *)compositeNames { return [_modelEditor compositeNames]; }
+
+- (NSString *)compositeName
+{
+  return self.isComposite ? ([CDModelCompiler compositeNameOfAttribute:self.attribute] ?: @"") : @"";
+}
+
+- (void)setCompositeName:(NSString *)compositeName
+{
+  NSAttributeDescription *attribute = self.attribute;
+  if (!self.isComposite || !_modelEditor.composites[compositeName] ||
+      [compositeName isEqualToString:self.compositeName]) return;
+  id old = self.compositeName;
+  [CDModelCompiler setAttribute:attribute compositeName:compositeName];
+  [(NSCompositeAttributeDescription *)attribute
+      setElements:[_modelEditor resolvedElementsOfCompositeNamed:compositeName]];
+  [self didChange:@"compositeName" from:old];
 }
 
 - (BOOL)isOptional { return self.attribute.isOptional; }
@@ -1835,6 +1891,137 @@ MB_FETCH_FLAG(returnsDistinctResults, setReturnsDistinctResults)
 - (BOOL)validatePredicateFormat:(id *)value error:(NSError **)error
 {
   return MBValidatePredicate(value, error);
+}
+
+@end
+
+/* ---------------------------------------------------------------- */
+
+@implementation MBCompositeEditor {
+  NSString *_name;
+}
+
++ (instancetype)editorForCompositeNamed:(NSString *)name modelEditor:(MBModelEditor *)modelEditor
+{
+  if (!name || !modelEditor.composites[name]) return nil;
+  MBCompositeEditor *editor = [[self alloc] init];
+  editor->_modelEditor = modelEditor;
+  editor->_name = [name copy];
+  return editor;
+}
+
+- (BOOL)editsSameAs:(MBEditor *)editor
+{
+  return [super editsSameAs:editor] && [((MBCompositeEditor *)editor)->_name isEqualToString:_name];
+}
+
+- (NSString *)name { return _name; }
+
+- (void)setName:(NSString *)name
+{
+  name = MBTrimmed(name);
+  if (!name.length || [name isEqualToString:_name]) return;
+  /* The selection follows the rename, and the inspector lets go of the
+     editor it showed: this one, which is held until it is done. */
+  MBCompositeEditor *held = self;
+  NSError *error = nil;
+  NSString *old = _name;
+  _name = [name copy];
+  if (![held->_modelEditor renameCompositeNamed:old to:name error:&error]) {
+    held->_name = old;
+    held->_lastError = error;
+  }
+}
+
+- (BOOL)validateName:(id *)value error:(NSError **)error
+{
+  return MBValidateName(value, _name, [_modelEditor compositeNames], @"composite", error);
+}
+
+- (NSArray *)elements { return _modelEditor.composites[_name] ?: @[]; }
+
+- (NSArray *)elementTypeNames
+{
+  NSMutableArray *names = [[CDModelCompiler attributeTypeNames] mutableCopy];
+  [names removeObjectsInArray:@[ @"Undefined", @"Transformable", @"Composite" ]];
+  return names;
+}
+
+- (NSString *)usesDescription
+{
+  NSArray *uses = [_modelEditor usesOfCompositeNamed:_name];
+  return uses.count ? [uses componentsJoinedByString:@", "] : @"Nothing yet";
+}
+
+/* The elements with one changed, as one undo step. */
+- (void)setElements:(NSArray *)elements action:(NSString *)action
+{
+  [_modelEditor beginEdit:action];
+  [_modelEditor setElements:elements ofCompositeNamed:_name];
+  [_modelEditor endEdit];
+}
+
+- (NSString *)addElement
+{
+  NSArray *elements = self.elements;
+  NSArray *taken = [elements valueForKey:@"name"];
+  NSString *name = @"attribute";
+  for (NSUInteger counter = 1; [taken containsObject:name]; counter++)
+    name = [NSString stringWithFormat:@"attribute%lu", (unsigned long)counter];
+  NSAttributeDescription *element = [[NSAttributeDescription alloc] init];
+  element.name = name;
+  element.attributeType = NSStringAttributeType;
+  element.optional = YES;
+  [self setElements:[elements arrayByAddingObject:element] action:@"Add Element"];
+  return name;
+}
+
+- (void)removeElementAtIndex:(NSUInteger)index
+{
+  NSMutableArray *elements = [self.elements mutableCopy];
+  if (index >= elements.count) return;
+  [elements removeObjectAtIndex:index];
+  [self setElements:elements action:@"Remove Element"];
+}
+
+- (BOOL)setName:(NSString *)name ofElementAtIndex:(NSUInteger)index
+{
+  NSMutableArray *elements = [self.elements mutableCopy];
+  if (index >= elements.count) return NO;
+  name = MBTrimmed(name);
+  NSAttributeDescription *element = elements[index];
+  if ([name isEqualToString:element.name]) return YES;
+  if (!name.length || [[elements valueForKey:@"name"] containsObject:name]) {
+    [self failWith:name.length ? [NSString stringWithFormat:@"%@ has an element %@ already.", _name, name]
+                               : @"An element needs a name."];
+    return NO;
+  }
+  NSAttributeDescription *renamed = MBAttributeLike(element, [element class]);
+  renamed.name = name;
+  elements[index] = renamed;
+  [self setElements:elements action:@"Rename Element"];
+  return YES;
+}
+
+- (BOOL)setTypeName:(NSString *)typeName ofElementAtIndex:(NSUInteger)index
+{
+  NSMutableArray *elements = [self.elements mutableCopy];
+  if (index >= elements.count) return NO;
+  if (![self.elementTypeNames containsObject:typeName]) {
+    [self failWith:[NSString stringWithFormat:@"An element cannot be of type %@.", typeName]];
+    return NO;
+  }
+  NSAttributeDescription *element = elements[index];
+  NSAttributeType type = (NSAttributeType)[CDModelCompiler attributeTypeNamed:typeName];
+  if (type == element.attributeType) return YES;
+  NSAttributeDescription *retyped = MBAttributeLike(element, [NSAttributeDescription class]);
+  retyped.attributeType = type;
+  retyped.defaultValue = nil;
+  if (type != NSBinaryDataAttributeType) retyped.allowsExternalBinaryDataStorage = NO;
+  [CDModelCompiler setAttribute:retyped compositeName:nil];
+  elements[index] = retyped;
+  [self setElements:elements action:@"Edit Element"];
+  return YES;
 }
 
 @end

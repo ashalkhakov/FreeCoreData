@@ -57,6 +57,7 @@
                                 <connections>
                                     <outlet property="dataSource" destination="-2" id="XXq-Bs-sDM" />
                                     <outlet property="delegate" destination="-2" id="nQU-zu-d4K" />
+                                    <outlet property="menu" destination="mbS-mn-add" id="mbS-mn-out" />
                                 </connections>
                             </outlineView>
                         </subviews>
@@ -76,6 +77,51 @@
                 </scrollView>
             </subviews>
         </customView>
+        <!-- The source list's right-click menu: a first fetch request,
+             configuration or composite can be added whatever the "+"
+             segment's context is.  The subclasses go to the first
+             responder: the window's controller writes them. -->
+        <menu title="Add" id="mbS-mn-add">
+            <items>
+                <menuItem title="Add Entity" id="mbS-mi-ent">
+                    <modifierMask key="keyEquivalentModifierMask" />
+                    <connections>
+                        <action selector="addEntity:" target="-2" id="mbS-ma-ent" />
+                    </connections>
+                </menuItem>
+                <menuItem title="Add Fetch Request" id="mbS-mi-fet">
+                    <modifierMask key="keyEquivalentModifierMask" />
+                    <connections>
+                        <action selector="addFetchRequest:" target="-2" id="mbS-ma-fet" />
+                    </connections>
+                </menuItem>
+                <menuItem title="Add Configuration" id="mbS-mi-cfg">
+                    <modifierMask key="keyEquivalentModifierMask" />
+                    <connections>
+                        <action selector="addConfiguration:" target="-2" id="mbS-ma-cfg" />
+                    </connections>
+                </menuItem>
+                <menuItem title="Add Fetch Index" id="mbS-mi-idx">
+                    <modifierMask key="keyEquivalentModifierMask" />
+                    <connections>
+                        <action selector="addFetchIndex:" target="-2" id="mbS-ma-idx" />
+                    </connections>
+                </menuItem>
+                <menuItem title="Add Composite Attribute" id="mbS-mi-cmp">
+                    <modifierMask key="keyEquivalentModifierMask" />
+                    <connections>
+                        <action selector="addComposite:" target="-2" id="mbS-ma-cmp" />
+                    </connections>
+                </menuItem>
+                <menuItem isSeparatorItem="YES" id="mbS-mi-sep" />
+                <menuItem title="Create NSManagedObject Subclass…" id="mbS-mi-sub">
+                    <modifierMask key="keyEquivalentModifierMask" />
+                    <connections>
+                        <action selector="createManagedObjectSubclass:" target="-1" id="mbS-ma-sub" />
+                    </connections>
+                </menuItem>
+            </items>
+        </menu>
     </objects>
     <resources>
         <image name="NSAddTemplate" width="18" height="16" />

@@ -11,7 +11,8 @@
 #import <objc/runtime.h>
 
 /* centerTabView pages */
-enum { MBCenterPageEntity = 0, MBCenterPageFetch = 1, MBCenterPageConfiguration = 2, MBCenterPageFetchIndex = 3 };
+enum { MBCenterPageEntity = 0, MBCenterPageFetch = 1, MBCenterPageConfiguration = 2, MBCenterPageFetchIndex = 3,
+       MBCenterPageComposite = 4 };
 /* predicateTabView pages */
 enum { MBPredicatePageEditor = 0, MBPredicatePageSource = 1 };
 
@@ -154,6 +155,10 @@ static void MBSelectRowNamed(NSTableView *table, NSArray *names, NSString *name)
       [self.centerTabView selectTabViewItemAtIndex:MBCenterPageFetchIndex];
       _fetchIndexElementRows = [self selectedFetchIndexRow][@"elements"] ?: @[];
       [self.fetchIndexElementTable reloadData];
+      break;
+    case MBSelectionComposite:
+      [self.centerTabView selectTabViewItemAtIndex:MBCenterPageComposite];
+      [self.compositeElementTable reloadData];
       break;
     default:
       [self.centerTabView selectTabViewItemAtIndex:MBCenterPageEntity];
@@ -439,6 +444,35 @@ static void MBSelectRowNamed(NSTableView *table, NSArray *names, NSString *name)
   }
 }
 
+#pragma mark - A composite's page
+
+- (MBCompositeEditor *)compositeEditor
+{
+  MBSelection *selection = _modelEditor.selection;
+  return selection.kind == MBSelectionComposite
+      ? [MBCompositeEditor editorForCompositeNamed:selection.name modelEditor:_modelEditor] : nil;
+}
+
+- (NSArray *)compositeElements
+{
+  return [self compositeEditor].elements ?: @[];
+}
+
+- (IBAction)compositeElementSegmentClicked:(id)sender
+{
+  MBCompositeEditor *editor = [self compositeEditor];
+  if (!editor) return;
+  NSInteger selected = self.compositeElementTable.selectedRow;
+  if ([sender selectedSegment] == 0) {
+    NSString *name = [editor addElement];
+    NSUInteger row = [[[self compositeElements] valueForKey:@"name"] indexOfObject:name];
+    if (row != NSNotFound)
+      [self.compositeElementTable selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+  } else if (selected >= 0) {
+    [editor removeElementAtIndex:(NSUInteger)selected];
+  }
+}
+
 #pragma mark - NSTableViewDataSource
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table
@@ -447,6 +481,7 @@ static void MBSelectRowNamed(NSTableView *table, NSArray *names, NSString *name)
   if (table == self.relationshipTable) return (NSInteger)_relationshipNames.count;
   if (table == self.memberTable) return (NSInteger)_memberEntityNames.count;
   if (table == self.fetchIndexElementTable) return (NSInteger)_fetchIndexElementRows.count;
+  if (table == self.compositeElementTable) return (NSInteger)[self compositeElements].count;
   return 0;
 }
 
@@ -468,6 +503,16 @@ static void MBSelectRowNamed(NSTableView *table, NSArray *names, NSString *name)
   }
   if (table == self.attributeTable && [ident isEqualToString:@"type"])
     return [CDModelCompiler attributeTypeNames];
+  if (table == self.compositeElementTable && [ident isEqualToString:@"type"]) {
+    /* An element of another type (read from a file) offers itself too. */
+    NSMutableArray *names = [[self compositeEditor].elementTypeNames mutableCopy] ?: [NSMutableArray array];
+    NSArray *elements = [self compositeElements];
+    if (row >= 0 && (NSUInteger)row < elements.count) {
+      NSString *current = [CDModelCompiler nameForAttributeType:[elements[(NSUInteger)row] attributeType]];
+      if (current && ![names containsObject:current]) [names addObject:current];
+    }
+    return names;
+  }
   if (table == self.relationshipTable && [ident isEqualToString:@"destination"])
     return [[self.model.entitiesByName allKeys] sortedArrayUsingSelector:@selector(compare:)];
   if (table == self.relationshipTable && [ident isEqualToString:@"inverse"]) {
@@ -520,6 +565,8 @@ static NSNumber *MBIndexOf(NSString *name, NSArray *choices)
     return MBRelationshipBadge();
   if (table == self.memberTable && (NSUInteger)row < _memberEntityNames.count)
     return MBEntityBadge();
+  if (table == self.compositeElementTable && (NSUInteger)row < [self compositeElements].count)
+    return MBAttributeBadge(MBAttributeBadgeLetters([self compositeElements][(NSUInteger)row]));
   return nil;
 }
 
@@ -540,6 +587,15 @@ static NSNumber *MBIndexOf(NSString *name, NSArray *choices)
                       : [ident isEqualToString:@"order"] ? (element[@"ascending"] && ![element[@"ascending"] boolValue] ? @"Descending" : @"Ascending")
                       : [self fetchIndexElementTitle:element];
     return MBIndexOf(current, [self choicesForTable:table column:ident row:row]);
+  }
+  if (table == self.compositeElementTable) {
+    NSArray *elements = [self compositeElements];
+    if (row < 0 || (NSUInteger)row >= elements.count) return @"";
+    NSAttributeDescription *element = elements[(NSUInteger)row];
+    if ([ident isEqualToString:@"type"])
+      return MBIndexOf([CDModelCompiler nameForAttributeType:element.attributeType],
+                       [self choicesForTable:table column:ident row:row]);
+    return element.name ?: @"";
   }
   if (table == self.attributeTable && entity && row >= 0 &&
       (NSUInteger)row < _attributeNames.count) {
@@ -614,6 +670,16 @@ static NSNumber *MBIndexOf(NSString *name, NSArray *choices)
               edited[@"elements"] = elements;
             }
                             action:@"Edit Fetch Index Element"];
+    return;
+  }
+  if (table == self.compositeElementTable) {
+    MBCompositeEditor *editor = [self compositeEditor];
+    if (!editor || row < 0) return;
+    BOOL done = [ident isEqualToString:@"type"]
+        ? [editor setTypeName:[value description] ofElementAtIndex:(NSUInteger)row]
+        : [editor setName:[value description] ofElementAtIndex:(NSUInteger)row];
+    if (!done && editor.lastError)
+      MBPresentModelError(editor.lastError, @"Cannot change the element");
     return;
   }
   [_modelEditor beginEdit:@"Edit"];

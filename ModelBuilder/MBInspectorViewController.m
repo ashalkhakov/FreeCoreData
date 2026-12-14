@@ -15,11 +15,13 @@ typedef NS_ENUM(NSInteger, MBInspectKind) {
   MBInspectRelationship,
   MBInspectFetch,
   MBInspectConfiguration,
-  MBInspectFetchIndex
+  MBInspectFetchIndex,
+  MBInspectComposite
 };
 
 /* inspectorKindTabView pages */
-enum { MBKindPageEntity = 0, MBKindPageFetch = 1, MBKindPageAttribute = 2, MBKindPageRelationship = 3, MBKindPageFetchIndex = 4 };
+enum { MBKindPageEntity = 0, MBKindPageFetch = 1, MBKindPageAttribute = 2, MBKindPageRelationship = 3, MBKindPageFetchIndex = 4,
+       MBKindPageComposite = 5 };
 
 /* The inspector's document view.  Flipped, so its pages hang from the top
    and it grows downwards: taller than the inspector and it scrolls from
@@ -186,6 +188,8 @@ static NSString *MBUniqueName(NSString *base, NSArray *names)
       return MBInspectConfiguration;
     case MBSelectionFetchIndex:
       return [self fetchIndexEditor] ? MBInspectFetchIndex : MBInspectNone;
+    case MBSelectionComposite:
+      return [self compositeEditor] ? MBInspectComposite : MBInspectNone;
     default:
       return MBInspectNone;
   }
@@ -230,6 +234,13 @@ static NSString *MBUniqueName(NSString *base, NSArray *names)
       : nil;
 }
 
+- (MBCompositeEditor *)compositeEditor
+{
+  MBSelection *selection = _modelEditor.selection;
+  return selection.kind == MBSelectionComposite
+      ? [MBCompositeEditor editorForCompositeNamed:selection.name modelEditor:_modelEditor] : nil;
+}
+
 /* `editor` in `controller`: the one there told to reload when it edits
    the same, else what its fields show given to it first. */
 - (void)showEditor:(MBEditor *)editor inController:(NSObjectController *)controller
@@ -268,6 +279,7 @@ static NSInteger MBDetailTabIndexForType(NSAttributeType type)
     case NSUUIDAttributeType:         return 6;
     case NSURIAttributeType:          return 7;
     case NSTransformableAttributeType: return 8;
+    case NSCompositeAttributeType:    return 9;
     default:                          return 0;
   }
 }
@@ -296,6 +308,8 @@ static NSInteger MBDetailTabIndexForType(NSAttributeType type)
   [self showEditor:_kind == MBInspectFetch ? [self fetchRequestEditor] : nil inController:self.fetchController];
   [self showEditor:_kind == MBInspectFetchIndex ? [self fetchIndexEditor] : nil
       inController:self.fetchIndexController];
+  [self showEditor:_kind == MBInspectComposite ? [self compositeEditor] : nil
+      inController:self.compositeController];
 
   /* A new selection brings its page forward; an edit of the one shown
      leaves the page the author is on. */
@@ -313,6 +327,8 @@ static NSInteger MBDetailTabIndexForType(NSAttributeType type)
         [self selectInspectorPage:MBInspectorPageDataModel kindPage:MBKindPageFetch]; break;
       case MBInspectFetchIndex:
         [self selectInspectorPage:MBInspectorPageDataModel kindPage:MBKindPageFetchIndex]; break;
+      case MBInspectComposite:
+        [self selectInspectorPage:MBInspectorPageDataModel kindPage:MBKindPageComposite]; break;
       default:
         /* configurations and empty selections have no data-model page */
         [self selectInspectorPage:MBInspectorPageIdentity kindPage:-1];

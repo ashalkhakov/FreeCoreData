@@ -132,6 +132,12 @@
                                     <action selector="addConfiguration:" target="-1" id="C2d-U4-XtT"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Add Composite Attribute" id="MADDCOMP">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections>
+                                    <action selector="addComposite:" target="-1" id="AADDCOMP"/>
+                                </connections>
+                            </menuItem>
                             <menuItem isSeparatorItem="YES" id="AuS-WG-HpZ"/>
                             <menuItem title="Add Attribute" id="MADDATTR">
                                 <connections>

@@ -28,8 +28,8 @@ panes in a split view, like Xcode's editor:
 
 | Pane | Contents |
 |---|---|
-| Left | Source list — ENTITIES, FETCH REQUESTS, CONFIGURATIONS (headed by the implicit, read-only **Default**) — with "+/− Entity" and "+/− Attribute" segmented controls in the bottom bar |
-| Center | The selected item's editor: Attributes and Relationships tables in collapsible sections (JUInspectorView) for an entity, with Xcode's popup columns for Type, Destination and Inverse; "Fetch all" popup and predicate editor (with a T/S source toggle) for a fetch request; the entity membership checklist for a configuration, where selecting an entity shows it in the inspector |
+| Left | Source list — ENTITIES, FETCH REQUESTS, CONFIGURATIONS (headed by the implicit, read-only **Default**), COMPOSITE ATTRIBUTES — with "+/− Entity" and "+/− Attribute" segmented controls in the bottom bar |
+| Center | The selected item's editor: Attributes and Relationships tables in collapsible sections (JUInspectorView) for an entity, with Xcode's popup columns for Type, Destination and Inverse; "Fetch all" popup and predicate editor (with a T/S source toggle) for a fetch request; the entity membership checklist for a configuration, where selecting an entity shows it in the inspector; a composite's elements, named and typed in place, with +/− |
 | Right | DMTabBar (Identity / Data Model tabs) over the inspector — the Identity page for the model version (its Identifier), the Data Model page for the selection (entity, attribute, relationship or fetch request), with per-type attribute pages, validation, uniqueness constraints, `userInfo` tables and versioning fields |
 
 The vendored `ThirdParty/` controls (DMTabBar, JUInspectorView — both
@@ -38,7 +38,7 @@ width as the window resizes and the center takes the difference; the
 inspector scrolls when the window is shorter than its sections.
 
 The **Model** menu (in `MainMenu.xib`, routed through the responder
-chain) adds entities, fetch requests, configurations, attributes and
+chain) adds entities, fetch requests, configurations, composite attributes, attributes and
 relationships, and holds **Create NSManagedObject Subclass…**
 (Xcode-identical sources from `CDCodeGenerator`), **Add Model Version**
 (duplicates the edited version under the next free "Model N" name),
@@ -68,6 +68,13 @@ shows the edited version.
   type, the include / return flags, predicate
 - Configuration name and entity membership (the implicit Default
   configuration lists every entity and is not editable)
+- Composite attributes (Apple's, from macOS 14): the model's composites
+  — added, renamed, and removed while nothing is made from them — and
+  their elements' names and types; an attribute of type Composite picks
+  its composite on its type's page.  Every attribute made from a
+  composite follows its edits, and a composite nothing uses yet is kept
+  in the file.  An element's other details (optional, default,
+  validation) are kept but not yet edited here
 - Model versions (add, switch, set current), and each version's
   Identifier — Xcode's File inspector field, written as
   `userDefinedModelVersionIdentifier` and compiled into the model's

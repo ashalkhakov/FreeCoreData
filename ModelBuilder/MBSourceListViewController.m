@@ -11,10 +11,12 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
   MBSourceGroupEntities = 0,
   MBSourceGroupFetches,
   MBSourceGroupConfigurations,
+  MBSourceGroupComposites,
   MBSourceEntity,
   MBSourceFetch,
   MBSourceConfiguration,
-  MBSourceFetchIndex        /* under its entity */
+  MBSourceFetchIndex,       /* under its entity */
+  MBSourceComposite
 };
 
 /* One row of the source list. */
@@ -42,14 +44,14 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
 
 - (BOOL)isGroup
 {
-  return _kind <= MBSourceGroupConfigurations;
+  return _kind <= MBSourceGroupComposites;
 }
 
 @end
 
 @implementation MBSourceListViewController {
-  MBSourceItem *_entitiesGroup, *_fetchesGroup, *_configurationsGroup;
-  NSArray *_entityItems, *_fetchItems, *_configurationItems;
+  MBSourceItem *_entitiesGroup, *_fetchesGroup, *_configurationsGroup, *_compositesGroup;
+  NSArray *_entityItems, *_fetchItems, *_configurationItems, *_compositeItems;
   NSDictionary *_fetchIndexItemsByEntity;   /* entity name -> its index items */
   BOOL _showing;                            /* the selection being shown, not made */
 }
@@ -62,35 +64,6 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
 - (void)dealloc
 {
   [[NSNotificationCenter defaultCenter] removeObserver:self];
-}
-
-/* gnustep-gui has no -viewDidLoad: what the xib cannot say, as the view
-   loads. */
-- (void)loadView
-{
-  [super loadView];
-  /* Right-click menu on the source list, so a first fetch request or
-     configuration can be added even when the "+" segment's context is
-     the entity group. */
-  NSMenu *addMenu = [[NSMenu alloc] initWithTitle:@"Add"];
-  struct { NSString *title; SEL action; } addItems[] = {
-    { @"Add Entity", @selector(addEntity:) },
-    { @"Add Fetch Request", @selector(addFetchRequest:) },
-    { @"Add Configuration", @selector(addConfiguration:) },
-    { @"Add Fetch Index", @selector(addFetchIndex:) },
-  };
-  for (unsigned i = 0; i < sizeof(addItems) / sizeof(addItems[0]); i++) {
-    NSMenuItem *item = [addMenu addItemWithTitle:addItems[i].title
-                                          action:addItems[i].action
-                                   keyEquivalent:@""];
-    item.target = self;
-  }
-  [addMenu addItem:[NSMenuItem separatorItem]];
-  /* To the first responder: the window's controller writes the classes. */
-  [addMenu addItemWithTitle:@"Create NSManagedObject Subclass…"
-                     action:NSSelectorFromString(@"createManagedObjectSubclass:")
-              keyEquivalent:@""];
-  self.sourceList.menu = addMenu;
 }
 
 - (void)setModelEditor:(MBModelEditor *)modelEditor
@@ -124,6 +97,7 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
     _entitiesGroup = [MBSourceItem itemWithKind:MBSourceGroupEntities name:@"ENTITIES"];
     _fetchesGroup = [MBSourceItem itemWithKind:MBSourceGroupFetches name:@"FETCH REQUESTS"];
     _configurationsGroup = [MBSourceItem itemWithKind:MBSourceGroupConfigurations name:@"CONFIGURATIONS"];
+    _compositesGroup = [MBSourceItem itemWithKind:MBSourceGroupComposites name:@"COMPOSITE ATTRIBUTES"];
   }
   NSMutableArray *entities = [NSMutableArray array];
   NSMutableDictionary *indexItems = [NSMutableDictionary dictionary];
@@ -160,6 +134,11 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
   for (NSString *name in declared)
     [configurations addObject:[MBSourceItem itemWithKind:MBSourceConfiguration name:name]];
   _configurationItems = configurations;
+
+  NSMutableArray *composites = [NSMutableArray array];
+  for (NSString *name in [_modelEditor compositeNames])
+    [composites addObject:[MBSourceItem itemWithKind:MBSourceComposite name:name]];
+  _compositeItems = composites;
 }
 
 - (void)reload
@@ -170,6 +149,7 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
   [self.sourceList expandItem:_entitiesGroup];
   [self.sourceList expandItem:_fetchesGroup];
   [self.sourceList expandItem:_configurationsGroup];
+  [self.sourceList expandItem:_compositesGroup];
   _showing = NO;
   [self showSelection];
 }
@@ -204,7 +184,8 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
     return nil;
   }
   NSArray *pool = kind == MBSourceEntity ? _entityItems
-                : kind == MBSourceFetch ? _fetchItems : _configurationItems;
+                : kind == MBSourceFetch ? _fetchItems
+                : kind == MBSourceComposite ? _compositeItems : _configurationItems;
   for (MBSourceItem *item in pool)
     if ([item.name isEqualToString:name]) return item;
   return nil;
@@ -229,6 +210,8 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
       return [self itemOfKind:MBSourceConfiguration name:selection.configurationName entity:nil];
     case MBSelectionFetchIndex:
       return [self itemOfKind:MBSourceFetchIndex name:selection.name entity:selection.entityName];
+    case MBSelectionComposite:
+      return [self itemOfKind:MBSourceComposite name:selection.name entity:nil];
     default:
       return nil;
   }
@@ -240,6 +223,7 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
     case MBSourceEntity:        return [MBSelection entityNamed:item.name];
     case MBSourceFetch:         return [MBSelection fetchRequestNamed:item.name];
     case MBSourceConfiguration: return [MBSelection configurationNamed:item.name];
+    case MBSourceComposite:     return [MBSelection compositeNamed:item.name];
     case MBSourceFetchIndex:
       return [MBSelection selectionOfKind:MBSelectionFetchIndex entityName:item.entityName
                                      name:item.name configurationName:nil];
@@ -304,9 +288,11 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
   if (selected) context = selected.kind;
   else if (rowItem == _fetchesGroup) context = MBSourceFetch;
   else if (rowItem == _configurationsGroup) context = MBSourceConfiguration;
+  else if (rowItem == _compositesGroup) context = MBSourceComposite;
 
   if (context == MBSourceFetch) [self addFetchRequest:sender];
   else if (context == MBSourceConfiguration) [self addConfiguration:sender];
+  else if (context == MBSourceComposite) [self addComposite:sender];
   else [self addEntity:sender];
 }
 
@@ -338,6 +324,10 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
       if (![_modelEditor removeConfigurationNamed:selected.name error:&error])
         MBPresentModelError(error, @"Cannot remove configuration");
       break;
+    case MBSourceComposite:
+      if (![_modelEditor removeCompositeNamed:selected.name error:&error])
+        MBPresentModelError(error, @"Cannot remove composite attribute");
+      break;
     default:
       break;
   }
@@ -362,6 +352,13 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
   (void)sender;
   NSString *name = [_modelEditor addConfiguration];
   if (name) _modelEditor.selection = [MBSelection configurationNamed:name];
+}
+
+- (IBAction)addComposite:(id)sender
+{
+  (void)sender;
+  NSString *name = [_modelEditor addComposite];
+  if (name) _modelEditor.selection = [MBSelection compositeNamed:name];
 }
 
 /* A new fetch index on the selected entity, shown for editing. */
@@ -406,10 +403,11 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
   (void)outline;
   /* The nib connects the data source -- and AppKit reloads on that --
      before -rebuildSourceItems has made the groups. */
-  if (item == nil) return _entitiesGroup ? 3 : 0;
+  if (item == nil) return _entitiesGroup ? 4 : 0;
   if (item == _entitiesGroup) return (NSInteger)_entityItems.count;
   if (item == _fetchesGroup) return (NSInteger)_fetchItems.count;
   if (item == _configurationsGroup) return (NSInteger)_configurationItems.count;
+  if (item == _compositesGroup) return (NSInteger)_compositeItems.count;
   if ([item isKindOfClass:[MBSourceItem class]] && [(MBSourceItem *)item kind] == MBSourceEntity)
     return (NSInteger)[_fetchIndexItemsByEntity[[(MBSourceItem *)item name]] count];
   return 0;
@@ -421,11 +419,13 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
   if (item == nil) {
     if (index == 0) return _entitiesGroup;
     if (index == 1) return _fetchesGroup;
-    return _configurationsGroup;
+    if (index == 2) return _configurationsGroup;
+    return _compositesGroup;
   }
   if (item == _entitiesGroup) return _entityItems[(NSUInteger)index];
   if (item == _fetchesGroup) return _fetchItems[(NSUInteger)index];
   if (item == _configurationsGroup) return _configurationItems[(NSUInteger)index];
+  if (item == _compositesGroup) return _compositeItems[(NSUInteger)index];
   return _fetchIndexItemsByEntity[[(MBSourceItem *)item name]][(NSUInteger)index];
 }
 
@@ -449,6 +449,7 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
       case MBSourceFetch:         return MBFetchBadge();
       case MBSourceConfiguration: return MBConfigurationBadge();
       case MBSourceFetchIndex:    return MBBadgeImage(@"I", 0.52, 0.52, 0.56);
+      case MBSourceComposite:     return MBBadgeImage(@"C", 0.36, 0.55, 0.42);
       default:                    return nil;
     }
   }
@@ -478,6 +479,9 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
       break;
     case MBSourceConfiguration:
       [_modelEditor renameConfiguration:source.name to:text error:NULL];
+      break;
+    case MBSourceComposite:
+      [_modelEditor renameCompositeNamed:source.name to:text error:NULL];
       break;
     case MBSourceFetchIndex: {
       MBEntityEditor *editor = [MBEntityEditor editorForEntityNamed:source.entityName

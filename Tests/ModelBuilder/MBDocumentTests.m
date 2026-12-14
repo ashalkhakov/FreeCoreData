@@ -29,6 +29,23 @@ static NSString *const MBTestModelXML =
 @"  </entity>\n"
 @"</model>\n";
 
+/* Place.location is made from Location; Address is used by nothing. */
+static NSString *const MBCompositeModelXML =
+@"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+@"<model type=\"com.apple.IDECoreDataModeler.DataModel\" documentVersion=\"1.0\" sourceLanguage=\"Objective-C\">\n"
+@"  <entity name=\"Place\" representedClassName=\"NSManagedObject\" syncable=\"YES\">\n"
+@"    <attribute name=\"name\" optional=\"YES\" attributeType=\"String\"/>\n"
+@"    <attribute name=\"location\" optional=\"YES\" attributeType=\"Composite\" composite=\"Location\"/>\n"
+@"  </entity>\n"
+@"  <composite name=\"Address\">\n"
+@"    <attribute name=\"street\" optional=\"YES\" attributeType=\"String\"/>\n"
+@"  </composite>\n"
+@"  <composite name=\"Location\">\n"
+@"    <attribute name=\"latitude\" optional=\"YES\" attributeType=\"Double\" defaultValueString=\"0.0\" usesScalarValueType=\"YES\"/>\n"
+@"    <attribute name=\"longitude\" optional=\"YES\" attributeType=\"Double\" defaultValueString=\"0.0\" usesScalarValueType=\"YES\"/>\n"
+@"  </composite>\n"
+@"</model>\n";
+
 @interface MBDocumentTests : XCTestCase
 @end
 
@@ -496,6 +513,164 @@ static NSString *const MBTestModelXML =
   XCTAssertTrue([MBModelCommands compileModelAtPath:path momdPath:&momd error:&error], @"%@", error);
   NSManagedObjectModel *compiled = [[NSManagedObjectModel alloc] initWithContentsOfURL:[NSURL fileURLWithPath:momd]];
   XCTAssertEqualObjects(compiled.versionIdentifiers, [NSSet setWithObject:@"odata:0123456789abcdef"]);
+}
+
+#pragma mark - Composites
+
+- (void)openCompositeModel
+{
+  NSError *error = nil;
+  XCTAssertTrue([self.editor readContentsXML:MBCompositeModelXML error:&error], @"%@", error);
+}
+
+- (NSEntityDescription *)place { return self.editor.model.entitiesByName[@"Place"]; }
+
+- (NSCompositeAttributeDescription *)location
+{
+  return (NSCompositeAttributeDescription *)self.place.attributesByName[@"location"];
+}
+
+- (NSArray *)elementNamesOf:(NSAttributeDescription *)attribute
+{
+  return [[(NSCompositeAttributeDescription *)attribute elements] valueForKey:@"name"];
+}
+
+- (NSString *)contents
+{
+  NSError *error = nil;
+  NSString *xml = [self.editor contentsXML:&error];
+  XCTAssertNotNil(xml, @"%@", error);
+  XCTAssertNotNil([CDModelCompiler compileModelContentsXML:xml error:&error], @"%@", error);
+  return xml;
+}
+
+- (void)testCompositesAreReadAndSavedThoseUnusedToo
+{
+  [self openCompositeModel];
+  XCTAssertEqualObjects([self.editor compositeNames], (@[ @"Address", @"Location" ]));
+  XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"latitude", @"longitude" ]));
+  XCTAssertEqualObjects([self.editor usesOfCompositeNamed:@"Location"], @[ @"Place.location" ]);
+  NSString *xml = self.contents;
+  XCTAssertTrue([xml containsString:@"<composite name=\"Address\">"], @"%@", xml);
+  XCTAssertTrue([xml containsString:@"composite=\"Location\""], @"%@", xml);
+  XCTAssertTrue([xml containsString:@"usesScalarValueType=\"YES\""], @"an element keeps what momc knows of it");
+}
+
+- (void)testACompositesElementsEditedReachItsAttributesAndAreUndone
+{
+  [self openCompositeModel];
+  MBCompositeEditor *location = [MBCompositeEditor editorForCompositeNamed:@"Location" modelEditor:self.editor];
+  XCTAssertEqualObjects([location addElement], @"attribute");
+  XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"latitude", @"longitude", @"attribute" ]));
+  XCTAssertTrue([location setName:@"altitude" ofElementAtIndex:2]);
+  XCTAssertFalse([location setName:@"latitude" ofElementAtIndex:2], @"two elements of one name");
+  XCTAssertNotNil(location.lastError);
+  XCTAssertTrue([location setTypeName:@"Float" ofElementAtIndex:2]);
+  XCTAssertFalse([location setTypeName:@"Composite" ofElementAtIndex:2]);
+  NSAttributeDescription *altitude = [self.location elements][2];
+  XCTAssertEqualObjects(altitude.name, @"altitude");
+  XCTAssertEqual(altitude.attributeType, NSFloatAttributeType);
+  XCTAssertTrue([self.contents containsString:@"name=\"altitude\""]);
+
+  [self.undo undo];   /* the type */
+  [self.undo undo];   /* the name */
+  XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"latitude", @"longitude", @"attribute" ]));
+  XCTAssertEqual([[self.location elements][2] attributeType], NSStringAttributeType);
+  [self.undo undo];   /* the element */
+  XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"latitude", @"longitude" ]));
+  [self.undo redo];
+  XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"latitude", @"longitude", @"attribute" ]));
+  [location removeElementAtIndex:0];
+  XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"longitude", @"attribute" ]));
+}
+
+- (void)testRenamingACompositeRenamesWhatIsMadeFromItAndIsUndone
+{
+  [self openCompositeModel];
+  self.editor.selection = [MBSelection compositeNamed:@"Location"];
+  MBCompositeEditor *location = [MBCompositeEditor editorForCompositeNamed:@"Location" modelEditor:self.editor];
+  NSString *taken = @"Address";
+  NSError *error = nil;
+  XCTAssertFalse([location validateValue:&taken forKey:@"name" error:&error]);
+  location.name = @"Point";
+  XCTAssertEqualObjects([self.editor compositeNames], (@[ @"Address", @"Point" ]));
+  XCTAssertEqualObjects([CDModelCompiler compositeNameOfAttribute:self.location], @"Point");
+  XCTAssertEqualObjects(self.editor.selection, [MBSelection compositeNamed:@"Point"], @"the selection follows");
+  XCTAssertTrue([self.contents containsString:@"composite=\"Point\""]);
+  [self.undo undo];
+  XCTAssertEqualObjects([self.editor compositeNames], (@[ @"Address", @"Location" ]));
+  XCTAssertEqualObjects([CDModelCompiler compositeNameOfAttribute:self.location], @"Location");
+  XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"latitude", @"longitude" ]));
+  [self.undo redo];
+  XCTAssertEqualObjects([CDModelCompiler compositeNameOfAttribute:self.location], @"Point");
+}
+
+- (void)testACompositeInUseIsNotRemovedAndOneUnusedIs
+{
+  [self openCompositeModel];
+  NSError *error = nil;
+  XCTAssertFalse([self.editor removeCompositeNamed:@"Location" error:&error]);
+  XCTAssertTrue([error.localizedDescription containsString:@"Place.location"], @"%@", error);
+  XCTAssertTrue([self.editor removeCompositeNamed:@"Address" error:&error], @"%@", error);
+  XCTAssertEqualObjects([self.editor compositeNames], @[ @"Location" ]);
+  XCTAssertFalse([self.contents containsString:@"Address"]);
+  [self.undo undo];
+  XCTAssertEqualObjects([self.editor compositeNames], (@[ @"Address", @"Location" ]));
+  XCTAssertEqualObjects([self.editor addComposite], @"Composite");
+  XCTAssertTrue([self.contents containsString:@"<composite name=\"Composite\""], @"%@", self.contents);
+}
+
+- (void)testAnAttributeBecomesACompositeAndPlainAgainAndIsUndone
+{
+  [self openCompositeModel];
+  MBAttributeEditor *name = [MBAttributeEditor editorForAttributeNamed:@"name" entity:self.place
+                                                           modelEditor:self.editor];
+  XCTAssertFalse(name.isComposite);
+  XCTAssertEqualObjects(name.compositeName, @"");
+  name.typeName = @"Composite";
+  NSAttributeDescription *made = self.place.attributesByName[@"name"];
+  XCTAssertTrue([made isKindOfClass:[NSCompositeAttributeDescription class]]);
+  XCTAssertEqualObjects(name.compositeName, @"Address", @"the first composite");
+  XCTAssertEqualObjects([self elementNamesOf:made], @[ @"street" ]);
+  name.compositeName = @"Location";
+  XCTAssertEqualObjects([self elementNamesOf:self.place.attributesByName[@"name"]], (@[ @"latitude", @"longitude" ]));
+  XCTAssertTrue([self.contents containsString:@"name=\"name\" optional=\"YES\" attributeType=\"Composite\" composite=\"Location\""],
+                @"%@", self.contents);
+  name.typeName = @"Integer 64";
+  XCTAssertFalse([self.place.attributesByName[@"name"] isKindOfClass:[NSCompositeAttributeDescription class]]);
+  XCTAssertEqual([self.place.attributesByName[@"name"] attributeType], NSInteger64AttributeType);
+
+  [self.undo undo];
+  XCTAssertEqualObjects(name.compositeName, @"Location");
+  [self.undo undo];
+  XCTAssertEqualObjects(name.compositeName, @"Address");
+  [self.undo undo];
+  XCTAssertEqual([self.place.attributesByName[@"name"] attributeType], NSStringAttributeType);
+  XCTAssertFalse(name.isComposite);
+}
+
+- (void)testAnAttributeMadeACompositeInAModelWithoutOneGetsOneNamedAfterIt
+{
+  MBAttributeEditor *nickname = [MBAttributeEditor editorForAttributeNamed:@"nickname" entity:self.pet
+                                                               modelEditor:self.editor];
+  nickname.typeName = @"Composite";
+  XCTAssertEqualObjects([self.editor compositeNames], @[ @"Nickname" ]);
+  XCTAssertEqualObjects(nickname.compositeName, @"Nickname");
+  XCTAssertTrue([self.contents containsString:@"<composite name=\"Nickname\""], @"%@", self.contents);
+  [self.undo undo];
+  XCTAssertEqualObjects([self.editor compositeNames], @[], @"one step: the attribute and its composite");
+  XCTAssertEqual([self.pet.attributesByName[@"nickname"] attributeType], NSStringAttributeType);
+}
+
+- (void)testACompositeSurvivesStructuralSurgery
+{
+  [self openCompositeModel];
+  NSError *error = nil;
+  XCTAssertNotNil([self.editor addConfiguration]);
+  XCTAssertEqualObjects([self.editor compositeNames], (@[ @"Address", @"Location" ]));
+  XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"latitude", @"longitude" ]));
+  XCTAssertTrue([self.contents containsString:@"<composite name=\"Address\">"]);
+  (void)error;
 }
 
 @end

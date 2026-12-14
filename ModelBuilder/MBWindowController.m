@@ -150,6 +150,7 @@ static const CGFloat MBInspectorMinimum = 260.0;
 - (IBAction)addFetchRequest:(id)sender { [_sourceListController addFetchRequest:sender]; }
 - (IBAction)addConfiguration:(id)sender { [_sourceListController addConfiguration:sender]; }
 - (IBAction)addFetchIndex:(id)sender { [_sourceListController addFetchIndex:sender]; }
+- (IBAction)addComposite:(id)sender { [_sourceListController addComposite:sender]; }
 - (IBAction)removeEntity:(id)sender { [_sourceListController removeEntity:sender]; }
 - (IBAction)addAttribute:(id)sender { [_detailController addAttribute:sender]; }
 - (IBAction)removeAttribute:(id)sender { [_detailController removeAttribute:sender]; }

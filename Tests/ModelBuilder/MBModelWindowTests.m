@@ -213,10 +213,14 @@ static NSMenuItem *MBItemNamed(NSString *action)
     inspector.fetchIndexPredicateField ?: [NSNull null], inspector.entityController ?: [NSNull null],
     inspector.attributeController ?: [NSNull null], inspector.relationshipController ?: [NSNull null],
     inspector.fetchController ?: [NSNull null], inspector.fetchIndexController ?: [NSNull null],
-    inspector.versionController ?: [NSNull null]
+    inspector.versionController ?: [NSNull null], inspector.compositeController ?: [NSNull null],
+    inspector.compositePopup ?: [NSNull null], inspector.compositeNameField ?: [NSNull null],
+    inspector.compositeUsesField ?: [NSNull null], self.detail.compositeElementTable ?: [NSNull null],
+    self.detail.compositeElementSegmentedControl ?: [NSNull null],
+    self.detail.compositeElementsInspector ?: [NSNull null]
   ];
   XCTAssertFalse([outlets containsObject:[NSNull null]]);
-  XCTAssertEqual([inspector.attributeDetailTabView numberOfTabViewItems], 9);
+  XCTAssertEqual([inspector.attributeDetailTabView numberOfTabViewItems], 10, @"a page per type, Composite's too");
 }
 
 - (void)testAnAttributesTypePopupOffersMomcsTypes
@@ -637,6 +641,98 @@ static NSMenuItem *MBItemNamed(NSString *action)
   XCTAssertEqualObjects([[self.sourceList itemAtRow:self.sourceList.selectedRow] valueForKey:@"name"], @"index");
   [_window.sourceListController removeSourceItem:nil];
   XCTAssertEqual([[self entity:@"Other"] indexes].count, 0u);
+}
+
+#pragma mark - Composite attributes
+
+- (NSString *)selectedSourceItemName
+{
+  return [[self.sourceList itemAtRow:self.sourceList.selectedRow] valueForKey:@"name"];
+}
+
+- (NSMenuItem *)sourceMenuItemTitled:(NSString *)title
+{
+  NSMenu *menu = self.sourceList.menu;
+  NSInteger index = [menu indexOfItemWithTitle:title];
+  return index >= 0 ? [menu itemAtIndex:index] : nil;
+}
+
+- (void)testTheSourceListsMenuComesFromItsXIBAndAddsACompositeShownOnItsPages
+{
+  NSMenu *menu = self.sourceList.menu;
+  XCTAssertNotNil(menu, @"the XIB gives the source list its menu");
+  for (NSString *title in @[ @"Add Entity", @"Add Fetch Request", @"Add Configuration", @"Add Fetch Index",
+                             @"Add Composite Attribute" ])
+    XCTAssertEqual([[self sourceMenuItemTitled:title] target], _window.sourceListController, @"%@", title);
+  NSMenuItem *subclass = [self sourceMenuItemTitled:@"Create NSManagedObject Subclass\u2026"];
+  XCTAssertNotNil(subclass);
+  XCTAssertNil(subclass.target, @"to the first responder");
+
+  NSMenuItem *add = [self sourceMenuItemTitled:@"Add Composite Attribute"];
+  [NSApp sendAction:add.action to:add.target from:add];
+  XCTAssertEqualObjects([self.editor compositeNames], @[ @"Composite" ]);
+  XCTAssertEqualObjects(self.selectedSourceItemName, @"Composite");
+  XCTAssertEqualObjects([[self.detail.centerTabView selectedTabViewItem] label], @"Composite");
+  XCTAssertEqualObjects([[self.inspector.inspectorKindTabView selectedTabViewItem] label], @"Composite Inspector");
+  XCTAssertEqualObjects(self.inspector.compositeNameField.stringValue, @"Composite");
+  XCTAssertEqualObjects(self.inspector.compositeUsesField.stringValue, @"Nothing yet");
+  XCTAssertEqual(self.detail.compositeElementsInspector.container, self.detail.compositeInspectorContainer);
+}
+
+- (void)testACompositesElementsAreAddedNamedTypedAndRemovedOnItsPage
+{
+  [_window.sourceListController addComposite:nil];
+  NSTableView *table = self.detail.compositeElementTable;
+  MBClickSegment(self.detail.compositeElementSegmentedControl, 0);
+  XCTAssertEqual([table numberOfRows], 1);
+  NSTableColumn *name = [table tableColumnWithIdentifier:@"name"];
+  NSTableColumn *type = [table tableColumnWithIdentifier:@"type"];
+  [self.detail tableView:table setObjectValue:@"latitude" forTableColumn:name row:0];
+  NSPopUpButtonCell *cell = (NSPopUpButtonCell *)type.dataCell;
+  [self.detail tableView:table willDisplayCell:cell forTableColumn:type row:0];
+  XCTAssertEqualObjects([cell titleOfSelectedItem], @"String");
+  XCTAssertFalse([[cell itemTitles] containsObject:@"Composite"]);
+  [self.detail tableView:table setObjectValue:@([[cell itemTitles] indexOfObject:@"Double"])
+          forTableColumn:type row:0];
+  NSAttributeDescription *element = [self.editor.composites[@"Composite"] firstObject];
+  XCTAssertEqualObjects(element.name, @"latitude");
+  XCTAssertEqual(element.attributeType, NSDoubleAttributeType);
+  XCTAssertEqualObjects([self.detail tableView:table objectValueForTableColumn:name row:0], @"latitude");
+  [_document.undoManager undo];
+  XCTAssertEqual([[self.editor.composites[@"Composite"] firstObject] attributeType], NSStringAttributeType);
+  [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+  MBClickSegment(self.detail.compositeElementSegmentedControl, 1);
+  XCTAssertEqual([table numberOfRows], 0);
+}
+
+- (void)testAnAttributeTypedCompositeChoosesItsCompositeOnItsTypesPage
+{
+  [self.editor addCompositeNamedLike:@"Location"];
+  [self.editor addCompositeNamedLike:@"Address"];
+  [self selectSourceItemNamed:@"Thing"];
+  [self selectAttributeRow:0];
+  [self choose:@"Composite" in:self.inspector.attributeTypePopup];
+  XCTAssertTrue([[self entity:@"Thing"].attributesByName[@"aString"] isKindOfClass:[NSCompositeAttributeDescription class]]);
+  XCTAssertEqual(self.detailPage, 9, @"the Composite page");
+  XCTAssertEqualObjects([self.inspector.compositePopup itemTitles], (@[ @"Address", @"Location" ]));
+  XCTAssertEqualObjects([self.inspector.compositePopup titleOfSelectedItem], @"Address");
+  [self choose:@"Location" in:self.inspector.compositePopup];
+  XCTAssertEqualObjects([CDModelCompiler compositeNameOfAttribute:[self entity:@"Thing"].attributesByName[@"aString"]],
+                        @"Location");
+  [self selectSourceItemNamed:@"Location"];
+  XCTAssertEqualObjects(self.inspector.compositeUsesField.stringValue, @"Thing.aString");
+}
+
+- (void)testACompositeIsRenamedFromItsInspectorAndRemovedFromTheSourceList
+{
+  [_window.sourceListController addComposite:nil];
+  [self type:@"Location" in:self.inspector.compositeNameField];
+  XCTAssertEqualObjects([self.editor compositeNames], @[ @"Location" ]);
+  XCTAssertEqualObjects(self.selectedSourceItemName, @"Location", @"the source list follows");
+  [_window.sourceListController removeSourceItem:nil];
+  XCTAssertEqualObjects([self.editor compositeNames], @[]);
+  [_document.undoManager undo];
+  XCTAssertEqualObjects([self.editor compositeNames], @[ @"Location" ]);
 }
 
 @end

@@ -419,7 +419,7 @@ static NSXMLElement *elementForEntity(NSEntityDescription *entity,NSMutableDicti
    return element;
 }
 
-static NSString *serializeModel(NSManagedObjectModel *model,NSDictionary *entityLayouts){
+static NSString *serializeModel(NSManagedObjectModel *model,NSDictionary *entityLayouts,NSDictionary *compositeElements){
    NSXMLElement *root=[NSXMLElement elementWithName:@"model"];
 
    setAttr(root,@"type",@"com.apple.IDECoreDataModeler.DataModel");
@@ -443,6 +443,20 @@ static NSString *serializeModel(NSManagedObjectModel *model,NSDictionary *entity
        }];
 
    NSMutableDictionary *composites=[NSMutableDictionary dictionary];
+
+   /* The composites given, used or not, are written as they are; an
+      attribute made from one of them names it. */
+   for(NSString *name in [[compositeElements allKeys] sortedArrayUsingSelector:@selector(compare:)]){
+    if([composites objectForKey:name]!=nil)
+     continue;
+
+    NSXMLElement *element=[NSXMLElement elementWithName:@"composite"];
+
+    setAttr(element,@"name",name);
+    [composites setObject:element forKey:name];
+    for(NSAttributeDescription *member in [compositeElements objectForKey:name])
+     [element addChild:elementForAttribute(member,name,composites)];
+   }
 
    for(NSEntityDescription *entity in entities)
     [root addChild:elementForEntity(entity,composites)];
@@ -534,8 +548,15 @@ static NSString *serializeModel(NSManagedObjectModel *model,NSDictionary *entity
 + (NSString *)contentsXMLForModel:(NSManagedObjectModel *)model
                     entityLayouts:(NSDictionary *)entityLayouts
                             error:(NSError **)error {
+   return [self contentsXMLForModel:model entityLayouts:entityLayouts composites:nil error:error];
+}
+
++ (NSString *)contentsXMLForModel:(NSManagedObjectModel *)model
+                    entityLayouts:(NSDictionary *)entityLayouts
+                       composites:(NSDictionary *)composites
+                            error:(NSError **)error {
    @try {
-    return serializeModel(model,entityLayouts);
+    return serializeModel(model,entityLayouts,composites);
    }
    @catch(NSException *exception) {
     if(![[exception name] isEqualToString:CDModelSerializerException])
@@ -584,7 +605,7 @@ static void writeVersionDirectory(NSManagedObjectModel *model,NSString *versionD
                                                        error:&fsError])
     sfailf(@"cannot create %@: %@",versionDir,[fsError localizedDescription]);
 
-   NSString *xml=serializeModel(model,nil);
+   NSString *xml=serializeModel(model,nil,nil);
 
    if(![xml writeToFile:[versionDir stringByAppendingPathComponent:@"contents"]
              atomically:YES
