@@ -17,6 +17,7 @@
 		CE9400000000000000AD0001 /* NSManagedObjectPredicateTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9400000000000000AD0002 /* NSManagedObjectPredicateTests.m */; };
 		CE9446BA30371F9600D23BA1 /* NSTransformableAttributeTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9446B930371F9600D23BA1 /* NSTransformableAttributeTests.m */; };
 		CE9446BC30373B5C00D23BA1 /* NSDerivedAttributeTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9446BB30373B5C00D23BA1 /* NSDerivedAttributeTests.m */; };
+		CE94C0A1303A000000C0FFEE /* NSCompositeAttributeTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE94C0A2303A000000C0FFEE /* NSCompositeAttributeTests.m */; };
 		CE9446BE30390AAA00D23BA1 /* NSCountAndExistingObjectTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9446BD30390AAA00D23BA1 /* NSCountAndExistingObjectTests.m */; };
 		CE9446C0303A0BBB00D23BA1 /* NSPendingChangesFetchTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9446BF303A0BBB00D23BA1 /* NSPendingChangesFetchTests.m */; };
 		CE9446C2303B0C0000D23BA1 /* MomcCompiledModelTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9446C1303B0C0000D23BA1 /* MomcCompiledModelTests.m */; };
@@ -73,6 +74,7 @@
 		CE9400000000000000AD0002 /* NSManagedObjectPredicateTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSManagedObjectPredicateTests.m; path = Tests/NSManagedObjectPredicateTests.m; sourceTree = "<group>"; };
 		CE9446B930371F9600D23BA1 /* NSTransformableAttributeTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSTransformableAttributeTests.m; path = Tests/NSTransformableAttributeTests.m; sourceTree = "<group>"; };
 		CE9446BB30373B5C00D23BA1 /* NSDerivedAttributeTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSDerivedAttributeTests.m; path = Tests/NSDerivedAttributeTests.m; sourceTree = "<group>"; };
+		CE94C0A2303A000000C0FFEE /* NSCompositeAttributeTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSCompositeAttributeTests.m; path = Tests/NSCompositeAttributeTests.m; sourceTree = "<group>"; };
 		CE9446BD30390AAA00D23BA1 /* NSCountAndExistingObjectTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSCountAndExistingObjectTests.m; path = Tests/NSCountAndExistingObjectTests.m; sourceTree = "<group>"; };
 		CE9446BF303A0BBB00D23BA1 /* NSPendingChangesFetchTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSPendingChangesFetchTests.m; path = Tests/NSPendingChangesFetchTests.m; sourceTree = "<group>"; };
 		CE9446C1303B0C0000D23BA1 /* MomcCompiledModelTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MomcCompiledModelTests.m; path = Tests/MomcCompiledModelTests.m; sourceTree = "<group>"; };
@@ -156,6 +158,7 @@
 				CEFAB81E3062C8DA00CDADDD /* NSManagedObjectContextParentingTests.m */,
 				CEFAB81C3062B58E00CDADDD /* NSManagedObjectContextConcurrencyTests.m */,
 				CE9446BB30373B5C00D23BA1 /* NSDerivedAttributeTests.m */,
+				CE94C0A2303A000000C0FFEE /* NSCompositeAttributeTests.m */,
 				CE9446BD30390AAA00D23BA1 /* NSCountAndExistingObjectTests.m */,
 				CE9400000000000000AD0002 /* NSManagedObjectPredicateTests.m */,
 				CE9446BF303A0BBB00D23BA1 /* NSPendingChangesFetchTests.m */,
@@ -305,6 +308,7 @@
 				CED014AC3032FF59009517DE /* NSFetchRequestTests.m in Sources */,
 				CEFAB8253062DA0B00CDADDD /* NSBatchRequestTests.m in Sources */,
 				CE9446BC30373B5C00D23BA1 /* NSDerivedAttributeTests.m in Sources */,
+				CE94C0A1303A000000C0FFEE /* NSCompositeAttributeTests.m in Sources */,
 				CE9446BE30390AAA00D23BA1 /* NSCountAndExistingObjectTests.m in Sources */,
 				CE9400000000000000AD0001 /* NSManagedObjectPredicateTests.m in Sources */,
 				CE9446C0303A0BBB00D23BA1 /* NSPendingChangesFetchTests.m in Sources */,
@@ -337,7 +341,7 @@
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = net.objc.CoreDataTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -351,7 +355,7 @@
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				PRODUCT_BUNDLE_IDENTIFIER = net.objc.CoreDataTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -368,7 +372,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
-				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				SDKROOT = macosx;
 			};
@@ -381,7 +385,7 @@
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
-				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				SDKROOT = macosx;
 			};

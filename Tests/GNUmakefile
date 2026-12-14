@@ -25,6 +25,7 @@ CoreDataTests_OBJC_FILES = \
 	NSXMLPersistentStoreTests.m \
 	NSSQLitePersistentStoreTests.m \
 	NSTransformableAttributeTests.m \
+	NSCompositeAttributeTests.m \
 	NSDerivedAttributeTests.m \
 	NSCountAndExistingObjectTests.m \
 	NSManagedObjectPredicateTests.m \

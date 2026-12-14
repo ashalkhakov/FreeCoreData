@@ -97,6 +97,14 @@ extern NSString * const CDModelCompilerErrorDomain;
 + (void)setAttribute:(NSAttributeDescription *)attribute
  usesScalarValueType:(BOOL)flag;
 
+/* The name of the model's <composite> a composite attribute was made
+   from, which no Apple model API keeps either: it lets a model serialize
+   with the names it was written with.  nil for a composite made in code
+   or read from a compiled model. */
++ (NSString *)compositeNameOfAttribute:(NSAttributeDescription *)attribute;
++ (void)setAttribute:(NSAttributeDescription *)attribute
+       compositeName:(NSString *)name;
+
 /* codeGenerationType is likewise codegen metadata (Xcode's Codegen
    popup): @"class" (Class Definition), @"category" (Category/
    Extension), or nil (Manual/None, absent from the XML).  Values other

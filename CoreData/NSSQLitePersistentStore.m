@@ -36,6 +36,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/NSAttributeDescription.h>
 #import "NSAttributeDescription-Private.h"
 #import "NSDerivedAttributeDescription-Private.h"
+#import <CoreData/NSCompositeAttributeDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
 #import <CoreData/CoreDataErrors.h>
 #import "CoreDataUtilities.h"
@@ -78,10 +79,32 @@ static NSString *tableNameForEntity(NSEntityDescription *entity){
 /* The entity of entity's chain that declares the property name: the
    highest that has it. */
 static NSEntityDescription *declaringEntity(NSEntityDescription *entity,NSString *name){
+   NSRange dot=[name rangeOfString:@"."];
+
+   /* An element of a composite is declared where its composite is. */
+   if(dot.location!=NSNotFound)
+    name=[name substringToIndex:dot.location];
    while([entity superentity]!=nil && [[[entity superentity] propertiesByName] objectForKey:name]!=nil)
     entity=[entity superentity];
 
    return entity;
+}
+
+/* The elements of a composite attribute that have columns, by the key
+   path of each from the object, depth first: "location.latitude" ->
+   latitude's description.  A composite within a composite is its own
+   elements' columns, not one of its own. */
+static void collectCompositeLeaves(NSCompositeAttributeDescription *composite,NSString *prefix,NSMutableArray *keys,NSMutableArray *elements){
+   for(NSAttributeDescription *element in [composite elements]){
+    NSString *key=[NSString stringWithFormat:@"%@.%@",prefix,[element name]];
+
+    if([element isKindOfClass:[NSCompositeAttributeDescription class]])
+     collectCompositeLeaves((NSCompositeAttributeDescription *)element,key,keys,elements);
+    else {
+     [keys addObject:key];
+     [elements addObject:element];
+    }
+   }
 }
 
 /* Whether a property has a column of its own: a stored attribute, or a
@@ -104,16 +127,36 @@ static void assignColumnsOfEntity(NSEntityDescription *entity,NSMutableSet *take
     if([inherited objectForKey:name]!=nil || !propertyHasColumn(property))
      continue;
 
-    NSString   *base=columnNameForProperty(name);
-    NSString   *column=base;
-    NSUInteger  suffix=1;
+    /* A composite is a column for each of its elements, named after the
+       element alone, as Apple's are: "location.latitude" is ZLATITUDE. */
+    NSMutableArray *keys=[NSMutableArray arrayWithObject:name];
+    NSMutableArray *described=[NSMutableArray arrayWithObject:property];
+    NSUInteger      i;
 
-    while([taken containsObject:column])
-     column=[base stringByAppendingFormat:@"%lu",(unsigned long)suffix++];
+    if([property isKindOfClass:[NSCompositeAttributeDescription class]]){
+     [keys removeAllObjects];
+     [described removeAllObjects];
+     collectCompositeLeaves((NSCompositeAttributeDescription *)property,name,keys,described);
+    }
 
-    [taken addObject:column];
-    [byKey setObject:column forKey:[NSString stringWithFormat:@"%@.%@",[entity name],name]];
-    [list addObject:[NSArray arrayWithObjects:column,property,nil]];
+    for(i=0;i<[keys count];i++){
+     NSString              *key=[keys objectAtIndex:i];
+     NSPropertyDescription *columnProperty=[described objectAtIndex:i];
+     NSString              *base=columnNameForProperty([columnProperty name]);
+     NSString              *column=base;
+     NSUInteger             suffix=1;
+
+     while([taken containsObject:column])
+      column=[base stringByAppendingFormat:@"%lu",(unsigned long)suffix++];
+
+     [taken addObject:column];
+     [byKey setObject:column forKey:[NSString stringWithFormat:@"%@.%@",[entity name],key]];
+     /* An element's entry says whose it is: the element has no entity. */
+     if(columnProperty!=property)
+      [list addObject:[NSArray arrayWithObjects:column,columnProperty,property,key,nil]];
+     else
+      [list addObject:[NSArray arrayWithObjects:column,property,nil]];
+    }
    }
 
    NSSortDescriptor *byEntityName=[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES];
@@ -1075,6 +1118,7 @@ static int copyDatabase(sqlite3 *from,sqlite3 *to){
 @interface CDSQLiteRowLayout : NSObject {
 @public
    NSArray      *properties;
+   NSArray      *keys;   /* each property's key path from the object */
    NSArray      *externalAttributes;
    sqlite3_stmt *insert;
    sqlite3_stmt *update;
@@ -1096,6 +1140,7 @@ static int copyDatabase(sqlite3 *from,sqlite3 *to){
 -(void)dealloc {
    [self finalizeStatements];
    [properties release];
+   [keys release];
    [externalAttributes release];
    [super dealloc];
 }
@@ -1325,6 +1370,68 @@ static NSDictionary *propertiesForEntityChain(NSEntityDescription *entity){
    collectPropertiesOfEntityChain(entity,result);
 
    return result;
+}
+
+/* The properties of entity's row as its columns have them: as
+   propertiesForEntityChain, but with each composite attribute in place of
+   its elements, each by its key path ("location.latitude"). */
+static NSDictionary *columnPropertiesForEntityChain(NSEntityDescription *entity){
+   NSDictionary        *chain=propertiesForEntityChain(entity);
+   NSMutableDictionary *result=[NSMutableDictionary dictionaryWithCapacity:[chain count]];
+
+   for(NSString *name in chain){
+    NSPropertyDescription *property=[chain objectForKey:name];
+
+    if([property isKindOfClass:[NSCompositeAttributeDescription class]]){
+     NSMutableArray *keys=[NSMutableArray array];
+     NSMutableArray *elements=[NSMutableArray array];
+
+     collectCompositeLeaves((NSCompositeAttributeDescription *)property,name,keys,elements);
+     [result addEntriesFromDictionary:[NSDictionary dictionaryWithObjects:elements forKeys:keys]];
+    }
+    else
+     [result setObject:property forKey:name];
+   }
+   return result;
+}
+
+/* Whether a name of columnPropertiesForEntityChain's is an element's key
+   path: no property's own name has a dot. */
+static BOOL isCompositeLeafKey(NSString *name){
+   return [name rangeOfString:@"."].location!=NSNotFound;
+}
+
+/* A value read from a composite's element column put where its key path
+   says, in values: "location.latitude" in the dictionary of "location",
+   made as it is needed. */
+static void setCompositeLeafValue(NSMutableDictionary *values,NSString *keyPath,id value){
+   NSArray             *keys=[keyPath componentsSeparatedByString:@"."];
+   NSMutableDictionary *into=values;
+   NSUInteger           i;
+
+   for(i=0;i+1<[keys count];i++){
+    NSMutableDictionary *next=[into objectForKey:[keys objectAtIndex:i]];
+
+    if(next==nil){
+     next=[NSMutableDictionary dictionary];
+     [into setObject:next forKey:[keys objectAtIndex:i]];
+    }
+    into=next;
+   }
+   [into setObject:value forKey:[keys lastObject]];
+}
+
+/* The dictionaries setCompositeLeafValue made, made immutable, as the
+   value of a composite is. */
+static id immutableCompositeValue(id value){
+   if(![value isKindOfClass:[NSMutableDictionary class]])
+    return value;
+
+   NSMutableDictionary *result=[NSMutableDictionary dictionaryWithCapacity:[value count]];
+
+   for(NSString *key in value)
+    [result setObject:immutableCompositeValue([value objectForKey:key]) forKey:key];
+   return [NSDictionary dictionaryWithDictionary:result];
 }
 
 /* Properties stored in the root table: all properties of every entity in
@@ -1731,6 +1838,8 @@ static NSSet *columnsOfExistingTable(sqlite3 *database,NSString *table){
      NSPropertyDescription *property=[entry objectAtIndex:1];
      NSString              *legacy=columnNameForProperty([property name]);
 
+     if([entry count]>2)
+      continue;   /* a composite's element: never named otherwise */
      if([existing containsObject:column] || ![existing containsObject:legacy])
       continue;
      if([property isKindOfClass:[NSDerivedAttributeDescription class]] &&
@@ -2822,11 +2931,37 @@ static BOOL resolveKeyPathExpression(const CDPredicateScope *scope,NSExpression 
    NSUInteger           count=[path.keys count];
    NSEntityDescription *owner=path.entity;
    NSString            *ownerKey=nil;
+   NSUInteger           hops;
+   NSString            *name;
 
    if(count==0)
     return nil;
 
-   if(count>1){
+   /* The to-ones the key path goes through, and what it names at their
+      end: a property, or an element of a composite by its key path from
+      the object ("location.latitude"). */
+   hops=count-1;
+   name=[path.keys lastObject];
+   {
+    NSEntityDescription *at=path.entity;
+    NSUInteger           i;
+
+    for(i=0;i+1<count;i++){
+     NSPropertyDescription *step=[propertiesForEntityChain(at) objectForKey:[path.keys objectAtIndex:i]];
+
+     if([step isKindOfClass:[NSCompositeAttributeDescription class]]){
+      hops=i;
+      name=[[path.keys subarrayWithRange:NSMakeRange(i,count-i)] componentsJoinedByString:@"."];
+      break;
+     }
+     if(![step isKindOfClass:[NSRelationshipDescription class]] || [(NSRelationshipDescription *)step isToMany] ||
+        [(NSRelationshipDescription *)step destinationEntity]==nil)
+      break;
+     at=[(NSRelationshipDescription *)step destinationEntity];
+    }
+   }
+
+   if(hops>0){
     if(!scope->allowsSubqueries)
      return nil;
 
@@ -2836,14 +2971,15 @@ static BOOL resolveKeyPathExpression(const CDPredicateScope *scope,NSExpression 
        to-one leads back to the same entity (parent.name). */
     CDPredicateScope inner=nestedScope(scope,nil,nil,nil);
 
-    ownerKey=[self _primaryKeyReachedFrom:referenceOfKeyPath(path,&inner) entity:path.entity keys:[path.keys subarrayWithRange:NSMakeRange(0,count-1)] scope:scope reached:&owner];
+    ownerKey=[self _primaryKeyReachedFrom:referenceOfKeyPath(path,&inner) entity:path.entity keys:[path.keys subarrayWithRange:NSMakeRange(0,hops)] scope:scope reached:&owner];
 
     if(ownerKey==nil)
      return nil;
    }
 
-   NSString              *name=[path.keys lastObject];
-   NSPropertyDescription *leaf=[propertiesForEntityChain(owner) objectForKey:name];
+   /* A composite itself has no column: compared whole, it is evaluated in
+      memory. */
+   NSPropertyDescription *leaf=[columnPropertiesForEntityChain(owner) objectForKey:name];
 
    if([leaf isKindOfClass:[NSRelationshipDescription class]]){
     if([(NSRelationshipDescription *)leaf isToMany])
@@ -2854,7 +2990,7 @@ static BOOL resolveKeyPathExpression(const CDPredicateScope *scope,NSExpression 
 
    *property=leaf;
 
-   if(count==1)
+   if(hops==0)
     return qualifiedColumn(reference,columnOf(owner,name));
 
    NSString *alias=nextAlias(scope);
@@ -3749,10 +3885,12 @@ static BOOL countedCollection(NSExpression *expression,NSExpression **operand,NS
    for(NSSortDescriptor *descriptor in sortDescriptors){
     NSString *key=[descriptor key];
 
-    if(key==nil || [key rangeOfString:@"."].location!=NSNotFound)
+    if(key==nil)
      return nil;
 
-    NSPropertyDescription *property=[propertiesForEntityChain(entity) objectForKey:key];
+    /* A key path is sorted by here only when it names an element of a
+       composite, which has a column ("location.latitude"). */
+    NSPropertyDescription *property=[columnPropertiesForEntityChain(entity) objectForKey:key];
 
     if(![property isKindOfClass:[NSAttributeDescription class]] || !attributeComparesExactlyInSQL((NSAttributeDescription *)property))
      return nil;
@@ -4110,8 +4248,9 @@ static BOOL countedCollection(NSExpression *expression,NSExpression **operand,NS
    if(layout!=nil)
     return layout;
 
-   NSDictionary   *chain=propertiesForEntityChain(entity);
+   NSDictionary   *chain=columnPropertiesForEntityChain(entity);
    NSMutableArray *properties=[NSMutableArray array];
+   NSMutableArray *keys=[NSMutableArray array];
    NSMutableArray *external=[NSMutableArray array];
    NSMutableArray *columns=[NSMutableArray array];
    NSString       *table=tableNameForEntity(entity);
@@ -4128,8 +4267,9 @@ static BOOL countedCollection(NSExpression *expression,NSExpression **operand,NS
      continue;
 
     [properties addObject:property];
+    [keys addObject:name];
     [columns addObject:[NSString stringWithFormat:@"\"%@\"",columnOf(entity,name)]];
-    if(attributeStoresExternally(property))
+    if(attributeStoresExternally(property) && !isCompositeLeafKey(name))   /* an element is kept in its column */
      [external addObject:property];
    }
 
@@ -4145,6 +4285,7 @@ static BOOL countedCollection(NSExpression *expression,NSExpression **operand,NS
 
    layout=[[[CDSQLiteRowLayout alloc] init] autorelease];
    layout->properties=[properties copy];
+   layout->keys=[keys copy];
    layout->externalAttributes=[external copy];
    layout->insert=prepareStatement(DATABASE,[NSString stringWithFormat:@"INSERT INTO \"%@\" (%@) VALUES (%@)",table,[insertColumns componentsJoinedByString:@", "],[placeholders componentsJoinedByString:@", "]],error);
    layout->update=prepareStatement(DATABASE,[NSString stringWithFormat:@"UPDATE \"%@\" SET %@ WHERE Z_PK = ?",table,[assignments componentsJoinedByString:@", "]],error);
@@ -4202,10 +4343,10 @@ static BOOL countedCollection(NSExpression *expression,NSExpression **operand,NS
 
    for(i=0;i<count;i++){
     NSPropertyDescription *property=[layout->properties objectAtIndex:i];
-    NSString              *name=[property name];
+    NSString              *name=[layout->keys objectAtIndex:i];
     id                     value=nil;
 
-    if(attributeStoresExternally(property)){
+    if(attributeStoresExternally(property) && !isCompositeLeafKey(name)){
      NSData *stored=[storedExternal objectForKey:name];
 
      if(rowAsRead && ![[object _changedPersistentKeys] containsObject:name])
@@ -4224,7 +4365,7 @@ static BOOL countedCollection(NSExpression *expression,NSExpression **operand,NS
         here, at save. */
      value=[(NSDerivedAttributeDescription *)property _derivedValueForObject:object];
     else if([property isKindOfClass:[NSAttributeDescription class]])
-     value=[object valueForKey:name];
+     value=isCompositeLeafKey(name)?[object valueForKeyPath:name]:[object valueForKey:name];
     else {
      NSManagedObject *destination=[object valueForKey:name];
 
@@ -4599,7 +4740,7 @@ static BOOL countedCollection(NSExpression *expression,NSExpression **operand,NS
    else if([request objectsToInsert]!=nil)
     [rows addObjectsFromArray:[request objectsToInsert]];
 
-   NSDictionary *properties=propertiesForEntityChain(entity);
+   NSDictionary *properties=columnPropertiesForEntityChain(entity);
 
    if(!executeSQL(DATABASE,@"BEGIN",error))
     return nil;
@@ -4629,9 +4770,21 @@ static BOOL countedCollection(NSExpression *expression,NSExpression **operand,NS
      if([property isKindOfClass:[NSDerivedAttributeDescription class]] && [(NSDerivedAttributeDescription *)property _generatedColumnSourceName]!=nil)
       continue;   /* computed by SQLite */
 
-     id value=[row objectForKey:name];
+     id value;
 
-     if(value==nil)
+     if(isCompositeLeafKey(name)){
+      /* A composite's element, from the composite's dictionary; as for
+         a new object, a composite has no value unless given one, its
+         elements' defaults notwithstanding. */
+      NSRange dot=[name rangeOfString:@"."];
+      id      composite=[row objectForKey:[name substringToIndex:dot.location]];
+
+      value=[composite isKindOfClass:[NSDictionary class]]?[composite valueForKeyPath:[name substringFromIndex:NSMaxRange(dot)]]:nil;
+     }
+     else
+      value=[row objectForKey:name];
+
+     if(value==nil && !isCompositeLeafKey(name))
       value=[(NSAttributeDescription *)property defaultValue];
      if(value==nil)
       continue;
@@ -5536,7 +5689,9 @@ static long long pragmaValue(sqlite3 *database,NSString *pragma){
 }
 
 /* The names of an entity's row columns a node has (attributes and
-   to-ones), in the order they are selected after Z_OPT. */
+   to-ones, a composite's elements by their key paths), in the order they
+   are selected after Z_OPT; properties as columnPropertiesForEntityChain
+   has them. */
 static NSArray *rowNamesOfEntity(NSDictionary *properties){
    NSMutableArray *names=[NSMutableArray array];
 
@@ -5556,6 +5711,7 @@ static NSArray *rowNamesOfEntity(NSDictionary *properties){
    uint64_t             version=(uint64_t)sqlite3_column_int64(statement,first);
    NSMutableDictionary *values=[NSMutableDictionary dictionary];
    NSUInteger           i,count=[names count];
+   BOOL                 composites=NO;
 
    for(i=0;i<count;i++){
     NSString              *name=[names objectAtIndex:i];
@@ -5565,12 +5721,18 @@ static NSArray *rowNamesOfEntity(NSDictionary *properties){
     if([property isKindOfClass:[NSAttributeDescription class]]){
      id value;
 
-     if(attributeStoresExternally(property) && sqlite3_column_type(statement,column)!=SQLITE_NULL)
+     if(attributeStoresExternally(property) && !isCompositeLeafKey(name) && sqlite3_column_type(statement,column)!=SQLITE_NULL)
       value=[self _valueOfStoredExternalBytes:sqlite3_column_blob(statement,column) length:sqlite3_column_bytes(statement,column)];
      else
       value=attributeValueFromColumn(statement,column,(NSAttributeDescription *)property);
 
-     if(value!=nil)
+     if(value==nil)
+      ;
+     else if(isCompositeLeafKey(name)){
+      setCompositeLeafValue(values,name,value);
+      composites=YES;
+     }
+     else
       [values setObject:value forKey:name];
     }
     else if(sqlite3_column_type(statement,column)==SQLITE_NULL)
@@ -5581,6 +5743,13 @@ static NSArray *rowNamesOfEntity(NSDictionary *properties){
      [values setObject:[self _objectIDForPrimaryKey:foreignKey declaredDestination:[(NSRelationshipDescription *)property destinationEntity]] forKey:name];
     }
    }
+
+   /* A composite whose elements are all NULL has no dictionary: nil, as
+      Apple's reads it. */
+   if(composites)
+    for(NSString *name in [values allKeys])
+     if([properties objectForKey:name]==nil)
+      [values setObject:immutableCompositeValue([values objectForKey:name]) forKey:name];
 
    return [[NSIncrementalStoreNode alloc] initWithObjectID:objectID withValues:values version:version];
 }
@@ -5607,7 +5776,7 @@ static NSArray *rowNamesOfEntity(NSDictionary *properties){
    for(NSString *entityName in byEntity){
     NSArray             *ids=[byEntity objectForKey:entityName];
     NSEntityDescription *entity=[[ids objectAtIndex:0] entity];
-    NSDictionary        *properties=propertiesForEntityChain(entity);
+    NSDictionary        *properties=columnPropertiesForEntityChain(entity);
     NSArray             *names=rowNamesOfEntity(properties);
     NSMutableArray      *selectColumns=[NSMutableArray arrayWithObjects:@"Z_PK",@"Z_OPT",nil];
     NSMutableDictionary *byKey=[NSMutableDictionary dictionary];
@@ -5651,7 +5820,7 @@ static NSArray *rowNamesOfEntity(NSDictionary *properties){
 
 -(NSIncrementalStoreNode *)newValuesForObjectWithID:(NSManagedObjectID *)objectID withContext:(NSManagedObjectContext *)context error:(NSError **)error {
    NSEntityDescription *entity=[objectID entity];
-   NSDictionary        *properties=propertiesForEntityChain(entity);
+   NSDictionary        *properties=columnPropertiesForEntityChain(entity);
    long long            primaryKey=primaryKeyFromReferenceObject([self referenceObjectForObjectID:objectID]);
    NSArray             *names=rowNamesOfEntity(properties);
    NSMutableArray      *selectColumns=[NSMutableArray arrayWithObject:@"Z_OPT"];
