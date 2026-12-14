@@ -112,6 +112,80 @@ given one later and read what it wrote before.  The protocol is declared in
 the store's source, as the history additions are, so it still builds against
 Apple's CoreData, where nothing gives it one.
 
+## Arrays of values
+
+An attribute holding an array of values - strings, numbers, booleans, dates,
+UUIDs - is a Transformable in Core Data, and a Transformable is an archive no
+store can look inside, so a predicate over one is evaluated in memory over
+every row the rest of the predicate leaves.  FreeCoreData lets a model say
+that such an attribute is an array of one element type, with a `userInfo`
+key on the attribute:
+
+| Key | Value |
+|---|---|
+| `CDArrayElementType` | `String`, `Integer 16`, `Integer 32`, `Integer 64`, `Double`, `Float`, `Decimal`, `Boolean`, `Date` or `UUID` |
+
+Model Builder edits it as any other `userInfo` entry, and `momc` keeps it.
+Apple's Core Data carries `userInfo` and ignores it, so the same model opens
+there as the archive it always was.
+
+These stores, and the framework's SQLite store, then keep the value as JSON:
+`jsonb` in PostgreSQL, `JSON` in MySQL and MariaDB (which keeps it as
+`longtext`), JSON text in SQLite.  Each element is written as a column of
+its type holds it: a date as its reference-date interval, a UUID as its
+uppercase string, a decimal as a string (so that no server reads it as a
+double), and a NaN or an infinity as the string `"NaN"`, `"Infinity"` or
+`"-Infinity"`, JSON having no number for them.  An absent array stays
+`NULL`, apart from an empty one; an element may be `NSNull`, which is JSON's
+`null`.
+
+And they ask inside it, in the statement, for these forms:
+
+- `ANY tags == 'x'` and every other comparison the stores translate
+  for a column of the element type (`[c]` included), `ALL tags ...`,
+  `NONE tags ...`;
+- `'x' IN tags` and `tags CONTAINS 'x'`, which for an array are both
+  membership;
+- `tags.@count` and `SUBQUERY(tags, $t, <$t compared with constants>).@count`.
+
+The meaning is NSPredicate's in memory, as Apple's Foundation evaluates it,
+which is not always SQL's: `!=` holds for a `null` element (and so it is
+`v IS NULL OR v <> $1`), `ALL` and `NONE` hold for an absent array, and the
+count of an absent array is nil, which only `!=` holds for.  What the
+frameworks answer differently stays in memory: comparing an element with
+nil (gnustep-base has a `null` element equal to nil, Apple's Foundation has
+nothing equal to it) and `CONTAINS[c]` over an array (which ignores `[c]`).
+So does a decimal element in SQLite, which keeps it as text, and a NaN or
+infinite element compares as nothing in SQL (in PostgreSQL an infinity
+compares as itself).  The elements are made rows by
+`jsonb_array_elements_text`, `JSON_TABLE` and `json_each`; ANY and ALL are
+counts of those rows rather than `EXISTS`, which MySQL 8.4 answers wrongly
+over a correlated `JSON_TABLE` (false for every row).
+
+The mark is not in any version hash, so a store records which columns hold
+arrays, and of which type, in its metadata (`CDSQLArrayColumns`), and
+compares that with the model on every open.  A column whose attribute has
+been marked, or unmarked, or given another element type, is converted in
+place - every row read and written again, archives becoming JSON or JSON
+archives - when the store is opened with `CDSQLStoreMigrateSchemaOption`
+(the SQLite store: `NSMigratePersistentStoresAutomaticallyOption`), and the
+store is refused with `NSPersistentStoreIncompatibleVersionHashError`
+otherwise.
+
+A store made with arrays of values is not one Apple's Core Data can read
+back: its SQLite store would find JSON where it expects an archive.
+
+## Asking whether the database answers a fetch
+
+A fetch whose predicate does not translate still answers, from memory,
+however many rows that reads.  A caller with a bound of its own - ODataKit
+refuses a query past so many rows in memory - asks first with
+`-_answersFetchRequestInDatabase:`, by `respondsToSelector:`: these stores and
+the framework's SQLite store answer YES when the request's predicate
+translates with nothing left to evaluate in memory and its sort descriptors
+translate too.  The answer is the translation the fetch would make, not a
+guess.
+
 ## Rows kept between requests
 
 As Apple's coordinator does, FreeCoreData's keeps the rows a store answered

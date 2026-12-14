@@ -32,6 +32,7 @@ NSString * const CDMySQLMigrateSchemaOption=@"CDSQLStoreMigrateSchema";
 
 @interface CDMySQLStore (CDMySQLInternal)
 -(long long)creationLockKeyForName:(NSString *)name;
+-(BOOL)_isMariaDB;
 @end
 
 @interface CDMySQLResult : NSObject <CDSQLResult> {
@@ -663,9 +664,69 @@ static NSError *mysqlStatementError(MYSQL_STMT *statement,NSInteger code,NSStrin
    }
 }
 
+/* Arrays of values are JSON, which MariaDB keeps as longtext (and reports
+   so).  Their elements are made rows by JSON_TABLE, each read into a
+   column of the element type's own: text in the binary collation the
+   text columns have, so that it compares by code point; a number of a
+   Double, Float or Date array also as its token, since a NaN or an
+   infinity is kept as a string, which MySQL's double cannot hold and
+   MariaDB reads as 0 - such an element is NULL here instead. */
+-(NSString *)arrayColumnType {
+   return @"json";
+}
+
+-(NSString *)elementsOfArrayColumn:(NSString *)column elementType:(NSUInteger)elementType alias:(NSString *)alias {
+   NSString *columns;
+
+   switch(elementType){
+    case NSStringAttributeType:
+     columns=@"v longtext collate utf8mb4_bin PATH '$'";
+     break;
+    case NSInteger16AttributeType:
+    case NSInteger32AttributeType:
+    case NSInteger64AttributeType:
+     columns=@"v bigint PATH '$'";
+     break;
+    case NSDoubleAttributeType:
+    case NSFloatAttributeType:
+    case NSDateAttributeType:
+     columns=@"v double PATH '$' NULL ON ERROR, k varchar(32) PATH '$'";
+     break;
+    case NSDecimalAttributeType:
+     columns=@"v decimal(65,20) PATH '$'";
+     break;
+    case NSBooleanAttributeType:
+     columns=@"v tinyint PATH '$'";
+     break;
+    case NSUUIDAttributeType:
+    default:
+     columns=@"v char(36) PATH '$'";
+     break;
+   }
+   return [NSString stringWithFormat:@"JSON_TABLE(%@, '$[*]' COLUMNS (%@)) AS %@",column,columns,alias];
+}
+
+-(NSString *)valueOfArrayElement:(NSString *)alias elementType:(NSUInteger)elementType {
+   switch(elementType){
+    case NSDoubleAttributeType:
+    case NSFloatAttributeType:
+    case NSDateAttributeType:
+     return [NSString stringWithFormat:@"(CASE WHEN %@.k IN ('NaN', 'Infinity', '-Infinity') THEN NULL ELSE %@.v END)",alias,alias];
+    default:
+     return [NSString stringWithFormat:@"%@.v",alias];
+   }
+}
+
+-(NSString *)lengthOfArrayColumn:(NSString *)column {
+   return [NSString stringWithFormat:@"JSON_LENGTH(%@)",column];
+}
+
 /* information_schema reports the bare type, without the length or the
    collation a column definition may carry. */
 -(NSString *)introspectedTypeForColumnType:(NSString *)columnType {
+   if([columnType isEqualToString:@"json"] && [self _isMariaDB])
+    return @"longtext";
+
    NSRange    parenthesis=[columnType rangeOfString:@"("];
    NSRange    collate=[columnType rangeOfString:@" collate " options:NSCaseInsensitiveSearch];
    NSUInteger end=[columnType length];

@@ -46,6 +46,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSRelationshipDescription *)_canonicalJoinRelationship:(NSRelationshipDescription *)relationship;
 @end
 
+/* Whether a store answers a fetch request in the database whole, with
+   nothing left to evaluate or sort in memory (CDSQLStore). */
+@interface NSObject (CDSQLStoreAnswers)
+- (BOOL)_answersFetchRequestInDatabase:(NSFetchRequest *)request;
+@end
+
 /* Where a store keeps the values it keeps outside its rows: FreeCoreData's,
    declared here when building against Apple's. */
 #if !__has_include(<CoreData/CDExternalDataStore.h>)

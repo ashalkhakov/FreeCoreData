@@ -342,6 +342,41 @@ static const char **postgresParameterValues(NSArray *parameters){
    }
 }
 
+/* Arrays of values are jsonb.  Its elements come out as text, cast to the
+   type a column of the element type has; a JSON null comes out NULL, and
+   so does "NaN", the text a NaN is kept as, which no comparison in memory
+   matches either. */
+-(NSString *)arrayColumnType {
+   return @"jsonb";
+}
+
+-(NSString *)elementsOfArrayColumn:(NSString *)column elementType:(NSUInteger)elementType alias:(NSString *)alias {
+   return [NSString stringWithFormat:@"jsonb_array_elements_text(%@) AS %@(v)",column,alias];
+}
+
+-(NSString *)valueOfArrayElement:(NSString *)alias elementType:(NSUInteger)elementType {
+   NSString *value=[NSString stringWithFormat:@"%@.v",alias];
+
+   switch(elementType){
+    case NSStringAttributeType:
+     return value;
+    case NSDoubleAttributeType:
+    case NSFloatAttributeType:
+    case NSDateAttributeType:
+     return [NSString stringWithFormat:@"NULLIF(%@, 'NaN')::double precision",value];
+    case NSInteger16AttributeType:
+    case NSInteger32AttributeType:
+    case NSInteger64AttributeType:
+     return [NSString stringWithFormat:@"(%@)::bigint",value];
+    default:
+     return [NSString stringWithFormat:@"(%@)::%@",value,[self columnTypeForAttributeType:elementType]];
+   }
+}
+
+-(NSString *)lengthOfArrayColumn:(NSString *)column {
+   return [NSString stringWithFormat:@"jsonb_array_length(%@)",column];
+}
+
 -(NSString *)introspectedTypeForColumnType:(NSString *)columnType {
    return columnType;   /* information_schema uses the same names */
 }
