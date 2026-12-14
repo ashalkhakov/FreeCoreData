@@ -88,6 +88,11 @@ static NSIndexPath *NSFetchedResultsIndexPath(NSUInteger section,NSUInteger row)
     return [NSIndexPath indexPathWithIndexes:indexes length:2];
 }
 
+/* Two collected changes, by the index path each was at. */
+static NSInteger NSFetchedResultsCompareOldIndexPaths(id a,id b,void *context){
+   return [(NSIndexPath *)[a objectAtIndex:2] compare:[b objectAtIndex:2]];
+}
+
 /* Managed objects are not copyable, so identity based lookup tables are
    keyed by the object pointer. */
 static id NSFetchedResultsKeyForObject(id object)
@@ -478,24 +483,68 @@ static id NSFetchedResultsKeyForObject(id object)
         [NSNumber numberWithUnsignedInteger:sectionIndex],nil]];
     }
 
+    /* As Apple's: the objects that changed are told of, and no other.
+       One that changed moved if it changed sections, or if its place
+       among the objects that did not change is another - so an object
+       only shifted by an insertion, a deletion or another's move is not
+       told of, and one that changed but kept its place is updated.
+       Insertions, then moves (by where they were), then updates. */
+    NSMutableDictionary *oldRanks=[NSMutableDictionary dictionary];
+    NSMutableDictionary *newRanks=[NSMutableDictionary dictionary];
+    NSMutableArray      *moves=[NSMutableArray array];
+    NSMutableArray      *updates=[NSMutableArray array];
+    NSUInteger           rank;
+
+    rank=0;
+    for(id object in _fetchedObjects){
+     id key=NSFetchedResultsKeyForObject(object);
+
+     if([newIndexPaths objectForKey:key]==nil)
+      continue;
+     if([changed containsObject:object])
+      [oldRanks setObject:[NSNumber numberWithUnsignedInteger:rank] forKey:key];
+     else
+      rank++;
+    }
+    rank=0;
+    for(id object in newObjects){
+     id key=NSFetchedResultsKeyForObject(object);
+
+     if([oldIndexPaths objectForKey:key]==nil)
+      continue;
+     if([changed containsObject:object])
+      [newRanks setObject:[NSNumber numberWithUnsignedInteger:rank] forKey:key];
+     else
+      rank++;
+    }
+
     for(id object in newObjects){
      id key=NSFetchedResultsKeyForObject(object);
      NSIndexPath *oldIndexPath=[oldIndexPaths objectForKey:key];
      NSIndexPath *newIndexPath=[newIndexPaths objectForKey:key];
 
-     if(oldIndexPath==nil)
+     if(oldIndexPath==nil){
       [objectChanges addObject:[NSArray arrayWithObjects:object,
         [NSNumber numberWithUnsignedInteger:NSFetchedResultsChangeInsert],
         newIndexPath,nil]];
-     else if(![oldIndexPath isEqual:newIndexPath])
-      [objectChanges addObject:[NSArray arrayWithObjects:object,
-        [NSNumber numberWithUnsignedInteger:NSFetchedResultsChangeMove],
+      continue;
+     }
+     if(![changed containsObject:object])
+      continue;
+
+     NSString *oldSection=[[oldSections objectAtIndex:[oldIndexPath indexAtPosition:0]] name];
+     NSString *newSection=[[newSections objectAtIndex:[newIndexPath indexAtPosition:0]] name];
+     BOOL      sectionChanged=!(oldSection==newSection || [oldSection isEqual:newSection]);
+     BOOL      moved=sectionChanged || ![[oldRanks objectForKey:key] isEqual:[newRanks objectForKey:key]];
+
+     [(moved?moves:updates) addObject:[NSArray arrayWithObjects:object,
+        [NSNumber numberWithUnsignedInteger:moved?NSFetchedResultsChangeMove:NSFetchedResultsChangeUpdate],
         oldIndexPath,newIndexPath,nil]];
-     else if([changed containsObject:object])
-      [objectChanges addObject:[NSArray arrayWithObjects:object,
-        [NSNumber numberWithUnsignedInteger:NSFetchedResultsChangeUpdate],
-        oldIndexPath,nil]];
     }
+
+    [moves sortUsingFunction:NSFetchedResultsCompareOldIndexPaths context:NULL];
+    [objectChanges addObjectsFromArray:moves];
+    [objectChanges addObjectsFromArray:updates];
 
     if([objectChanges count]==0 && [sectionChanges count]==0){
      [_fetchedObjects release];
@@ -534,8 +583,10 @@ static id NSFetchedResultsKeyForObject(id object)
        [_delegate controller:self didChangeObject:[change objectAtIndex:0]
                   atIndexPath:indexPath forChangeType:type newIndexPath:newIndexPath];
       else
+       /* An update is told with its index path after the change too,
+          as on Apple. */
        [_delegate controller:self didChangeObject:[change objectAtIndex:0]
-                  atIndexPath:indexPath forChangeType:type newIndexPath:nil];
+                  atIndexPath:indexPath forChangeType:type newIndexPath:newIndexPath];
      }
     }
 
