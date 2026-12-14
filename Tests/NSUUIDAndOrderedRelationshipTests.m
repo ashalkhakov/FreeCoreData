@@ -429,6 +429,22 @@ static NSInteger compareUUIDBytes(id a, id b, void *unused)
     [self checkOrderedTracksWithStoreType:NSInMemoryStoreType];
 }
 
+/* An ordered to-many of an object just made is an empty ordered set,
+   not nil, as on Apple. */
+- (void)testANewObjectsOrderedToManyIsEmpty
+{
+    NSManagedObjectContext *ctx = [self contextWithStoreType:NSInMemoryStoreType
+                                                 coordinator:NULL];
+    NSManagedObject *playlist =
+        [NSEntityDescription insertNewObjectForEntityForName:@"Playlist"
+                                      inManagedObjectContext:ctx];
+    id tracks = [playlist valueForKey:@"tracks"];
+
+    XCTAssertNotNil(tracks);
+    XCTAssertTrue([tracks isKindOfClass:[NSOrderedSet class]]);
+    XCTAssertEqual([tracks count], (NSUInteger)0);
+}
+
 - (void)testMutableOrderedSetValueForKey
 {
     NSPersistentStoreCoordinator *psc = nil;

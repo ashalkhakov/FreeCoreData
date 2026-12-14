@@ -459,6 +459,28 @@ static NSArray *InverseTestNames(id objects)
     return [[[objects valueForKey:@"name"] allObjects] sortedArrayUsingSelector:@selector(compare:)];
 }
 
+/* A to-many of an object just made is an empty set, not nil, as on
+   Apple, and reading it is no change. */
+- (void)testANewObjectsToManyIsEmpty
+{
+    NSManagedObjectContext *context = InverseTestContext();
+    NSManagedObject *category = InverseTestObject(context, @"InverseCategory", @"C");
+    [context processPendingChanges];
+
+    id products = [category valueForKey:@"products"];
+    XCTAssertNotNil(products);
+    XCTAssertTrue([products isKindOfClass:[NSSet class]]);
+    XCTAssertEqual([products count], (NSUInteger)0);
+    XCTAssertEqualObjects([products setByAddingObject:@"x"], [NSSet setWithObject:@"x"]);
+    XCTAssertNotNil([category primitiveValueForKey:@"products"]);
+    XCTAssertNil([[category changedValues] objectForKey:@"products"]);
+
+    NSManagedObject *loose = [[NSManagedObject alloc]
+        initWithEntity:[category entity] insertIntoManagedObjectContext:nil];
+    XCTAssertEqual([[loose valueForKey:@"products"] count], (NSUInteger)0);
+    XCTAssertNotNil([loose valueForKey:@"products"], @"one in no context too");
+}
+
 - (void)testAnObjectAddedToAToManyLeavesItsOldOwner
 {
     /* Apple: a product added to a category's products, by setting the set
