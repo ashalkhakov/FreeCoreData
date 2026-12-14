@@ -83,7 +83,10 @@ relationships, batch insert/update/delete, optimistic locking with merge
 conflicts, in-place schema migration, and persistent history (that last one
 on this framework only, which publishes the API a store needs for it).
 Predicates, sorting, grouping and aggregates are translated to SQL where they
-can be, and evaluated in memory where they cannot.
+can be, and evaluated in memory where they cannot.  An attribute marked as an
+array of values (`userInfo`'s `CDArrayElementType`) is kept as the server's
+JSON, and asked inside in SQL, by these stores and by the SQLite store (see
+`Backends/README.md`, "Arrays of values").
 
 ```sh
 make                              # the framework first

@@ -21,6 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "CDSQLStore.h"
 #import "CDSQLQuery.h"
 #import <objc/runtime.h>
+#include <math.h>
 
 static long long advisoryLockKeyForSchema(NSString *schema);
 
@@ -835,6 +836,345 @@ static NSString *CDSQLRewriteAlternation(CDSQLPatternReader *reader){
 @end
 
 /* ------------------------------------------------------------------ */
+#pragma mark - Arrays of values
+/* ------------------------------------------------------------------ */
+
+/* A Transformable attribute whose userInfo names an element type under
+   CDArrayElementType holds an array of values of that type, which the
+   store keeps as JSON rather than as an archive, so that a predicate can
+   ask inside it.  The marker is userInfo, which Apple's Core Data carries
+   and ignores: there the attribute stays the archive it always was.  The
+   element types are the attribute types, named as a model file names
+   them. */
+static NSString * const CDArrayElementTypeKey=@"CDArrayElementType";
+
+static NSAttributeType arrayElementTypeNamed(id name){
+   static NSDictionary *types=nil;
+
+   if(types==nil)
+    types=[[NSDictionary alloc] initWithObjectsAndKeys:
+       [NSNumber numberWithUnsignedInteger:NSStringAttributeType],@"String",
+       [NSNumber numberWithUnsignedInteger:NSInteger16AttributeType],@"Integer 16",
+       [NSNumber numberWithUnsignedInteger:NSInteger32AttributeType],@"Integer 32",
+       [NSNumber numberWithUnsignedInteger:NSInteger64AttributeType],@"Integer 64",
+       [NSNumber numberWithUnsignedInteger:NSDoubleAttributeType],@"Double",
+       [NSNumber numberWithUnsignedInteger:NSFloatAttributeType],@"Float",
+       [NSNumber numberWithUnsignedInteger:NSDecimalAttributeType],@"Decimal",
+       [NSNumber numberWithUnsignedInteger:NSBooleanAttributeType],@"Boolean",
+       [NSNumber numberWithUnsignedInteger:NSDateAttributeType],@"Date",
+       [NSNumber numberWithUnsignedInteger:NSUUIDAttributeType],@"UUID",
+       nil];
+
+   if(![name isKindOfClass:[NSString class]])
+    return NSUndefinedAttributeType;
+
+   NSNumber *type=[types objectForKey:name];
+
+   return (type!=nil)?(NSAttributeType)[type unsignedIntegerValue]:NSUndefinedAttributeType;
+}
+
+/* The element type of an array attribute, or NSUndefinedAttributeType for
+   any other property. */
+static NSAttributeType arrayElementType(NSPropertyDescription *property){
+   if(![property isKindOfClass:[NSAttributeDescription class]] ||
+      [(NSAttributeDescription *)property attributeType]!=NSTransformableAttributeType)
+    return NSUndefinedAttributeType;
+
+   return arrayElementTypeNamed([[property userInfo] objectForKey:CDArrayElementTypeKey]);
+}
+
+/* An attribute of the element type, standing for one element of an array
+   wherever a comparison wants an attribute to say how its values are
+   compared and bound. */
+static NSAttributeDescription *elementAttribute(NSAttributeType type){
+   static NSMutableDictionary *attributes=nil;
+
+   @synchronized([NSAttributeDescription class]){
+    if(attributes==nil)
+     attributes=[[NSMutableDictionary alloc] init];
+
+    NSNumber               *key=[NSNumber numberWithUnsignedInteger:type];
+    NSAttributeDescription *attribute=[attributes objectForKey:key];
+
+    if(attribute==nil){
+     attribute=[[[NSAttributeDescription alloc] init] autorelease];
+     [attribute setName:@"element"];
+     [attribute setAttributeType:type];
+     [attributes setObject:attribute forKey:key];
+    }
+    return attribute;
+   }
+}
+
+static void appendJSONString(NSMutableString *json,NSString *string){
+   NSUInteger i,length=[string length];
+
+   [json appendString:@"\""];
+   for(i=0;i<length;i++){
+    unichar c=[string characterAtIndex:i];
+
+    if(c=='"' || c=='\\')
+     [json appendFormat:@"\\%C",c];
+    else if(c<0x20)
+     [json appendFormat:@"\\u%04x",(unsigned)c];
+    else
+     [json appendFormat:@"%C",c];
+   }
+   [json appendString:@"\""];
+}
+
+/* A number as JSON has it, or as a string where JSON has no number for it:
+   NaN and the infinities are kept so, as text. */
+static void appendJSONDouble(NSMutableString *json,double value){
+   if(isnan(value))
+    [json appendString:@"\"NaN\""];
+   else if(isinf(value))
+    [json appendString:(value>0)?@"\"Infinity\"":@"\"-Infinity\""];
+   else
+    [json appendFormat:@"%.17g",value];
+}
+
+/* The JSON an array of elements of the given type is kept as, or nil for a
+   value that is not such an array.  Each element is written as a column of
+   its type holds it - a date as its reference-date interval, a UUID as its
+   uppercase string - and a decimal as a string, so that no database reads
+   it as a double on the way in. */
+static NSString *JSONFromArrayValue(id value,NSAttributeType type){
+   if([value isKindOfClass:[NSOrderedSet class]])
+    value=[(NSOrderedSet *)value array];
+   if(![value isKindOfClass:[NSArray class]])
+    return nil;
+
+   NSMutableString *json=[NSMutableString stringWithString:@"["];
+   BOOL             first=YES;
+
+   for(id element in (NSArray *)value){
+    if(!first)
+     [json appendString:@","];
+    first=NO;
+
+    if(element==[NSNull null]){
+     [json appendString:@"null"];
+     continue;
+    }
+
+    switch(type){
+     case NSStringAttributeType:
+      if(![element isKindOfClass:[NSString class]])
+       return nil;
+      appendJSONString(json,element);
+      break;
+     case NSInteger16AttributeType:
+     case NSInteger32AttributeType:
+     case NSInteger64AttributeType:
+      if(![element isKindOfClass:[NSNumber class]])
+       return nil;
+      [json appendFormat:@"%lld",[element longLongValue]];
+      break;
+     case NSDoubleAttributeType:
+     case NSFloatAttributeType:
+      if(![element isKindOfClass:[NSNumber class]])
+       return nil;
+      appendJSONDouble(json,[element doubleValue]);
+      break;
+     case NSDecimalAttributeType:
+      if(![element isKindOfClass:[NSNumber class]])
+       return nil;
+      appendJSONString(json,[element description]);
+      break;
+     case NSBooleanAttributeType:
+      if(![element isKindOfClass:[NSNumber class]])
+       return nil;
+      [json appendString:[element boolValue]?@"true":@"false"];
+      break;
+     case NSDateAttributeType:
+      if(![element isKindOfClass:[NSDate class]])
+       return nil;
+      appendJSONDouble(json,[element timeIntervalSinceReferenceDate]);
+      break;
+     case NSUUIDAttributeType:
+      if(![element isKindOfClass:[NSUUID class]])
+       return nil;
+      appendJSONString(json,[(NSUUID *)element UUIDString]);
+      break;
+     default:
+      return nil;
+    }
+   }
+   [json appendString:@"]"];
+
+   return json;
+}
+
+static NSUInteger skipJSONSpace(NSString *json,NSUInteger at){
+   NSUInteger length=[json length];
+
+   while(at<length){
+    unichar c=[json characterAtIndex:at];
+
+    if(c!=' ' && c!='\t' && c!='\n' && c!='\r')
+     break;
+    at++;
+   }
+   return at;
+}
+
+/* One value of a flat JSON array: a string, a number, true, false or null.
+   Answers the string's text or the other's token, *kind saying which ('s'
+   for a string, 'n' for a number, 't', 'f', or '0' for null), or nil on
+   JSON that is not such a value. */
+static NSString *nextJSONValue(NSString *json,NSUInteger *at,unichar *kind){
+   NSUInteger length=[json length],i=skipJSONSpace(json,*at);
+
+   if(i>=length)
+    return nil;
+
+   unichar c=[json characterAtIndex:i];
+
+   if(c=='"'){
+    NSMutableString *text=[NSMutableString string];
+
+    for(i++;i<length;i++){
+     c=[json characterAtIndex:i];
+     if(c=='"'){
+      *at=i+1;
+      *kind='s';
+      return text;
+     }
+     if(c!='\\'){
+      [text appendFormat:@"%C",c];
+      continue;
+     }
+     if(++i>=length)
+      return nil;
+     c=[json characterAtIndex:i];
+     switch(c){
+      case 'b': [text appendString:@"\b"]; break;
+      case 'f': [text appendString:@"\f"]; break;
+      case 'n': [text appendString:@"\n"]; break;
+      case 'r': [text appendString:@"\r"]; break;
+      case 't': [text appendString:@"\t"]; break;
+      case 'u': {
+       unsigned code=0;
+
+       if(i+4>=length || ![[NSScanner scannerWithString:[json substringWithRange:NSMakeRange(i+1,4)]] scanHexInt:&code])
+        return nil;
+       [text appendFormat:@"%C",(unichar)code];
+       i+=4;
+       break;
+      }
+      default:
+       [text appendFormat:@"%C",c];
+       break;
+     }
+    }
+    return nil;
+   }
+
+   NSUInteger start=i;
+
+   while(i<length){
+    c=[json characterAtIndex:i];
+    if(c==',' || c==']' || c==' ' || c=='\t' || c=='\n' || c=='\r')
+     break;
+    i++;
+   }
+   if(i==start)
+    return nil;
+
+   NSString *token=[json substringWithRange:NSMakeRange(start,i-start)];
+
+   *at=i;
+   if([token isEqualToString:@"true"])
+    *kind='t';
+   else if([token isEqualToString:@"false"])
+    *kind='f';
+   else if([token isEqualToString:@"null"])
+    *kind='0';
+   else
+    *kind='n';
+   return token;
+}
+
+static id arrayElementFromJSON(NSString *text,unichar kind,NSAttributeType type){
+   if(kind=='0')
+    return [NSNull null];
+
+   switch(type){
+    case NSStringAttributeType:
+     return text;
+    case NSInteger16AttributeType:
+    case NSInteger32AttributeType:
+    case NSInteger64AttributeType:
+     if(kind=='t' || kind=='f')
+      return [NSNumber numberWithLongLong:(kind=='t')];
+     return [NSNumber numberWithLongLong:strtoll([text UTF8String],NULL,10)];
+    case NSDoubleAttributeType:
+    case NSFloatAttributeType:
+    case NSDateAttributeType: {
+     double value;
+
+     if([text isEqualToString:@"NaN"])
+      value=NAN;
+     else if([text isEqualToString:@"Infinity"])
+      value=INFINITY;
+     else if([text isEqualToString:@"-Infinity"])
+      value=-INFINITY;
+     else
+      value=strtod([text UTF8String],NULL);
+
+     if(type==NSDateAttributeType)
+      return [NSDate dateWithTimeIntervalSinceReferenceDate:value];
+     return (type==NSFloatAttributeType)?[NSNumber numberWithFloat:(float)value]:[NSNumber numberWithDouble:value];
+    }
+    case NSDecimalAttributeType:
+     return [NSDecimalNumber decimalNumberWithString:text];
+    case NSBooleanAttributeType:
+     if(kind=='t' || kind=='f')
+      return [NSNumber numberWithBool:(kind=='t')];
+     return [NSNumber numberWithBool:([text doubleValue]!=0)];
+    case NSUUIDAttributeType: {
+     NSUUID *uuid=[[[NSUUID alloc] initWithUUIDString:text] autorelease];
+
+     return (uuid!=nil)?(id)uuid:(id)[NSNull null];
+    }
+    default:
+     return text;
+   }
+}
+
+/* The array the JSON of an array attribute holds, its elements of the
+   given type; nil for JSON that is not a flat array. */
+static NSArray *arrayValueFromJSON(NSString *json,NSAttributeType type){
+   NSUInteger      length=[json length],at=skipJSONSpace(json,0);
+   NSMutableArray *result=[NSMutableArray array];
+
+   if(at>=length || [json characterAtIndex:at]!='[')
+    return nil;
+   at=skipJSONSpace(json,at+1);
+   if(at<length && [json characterAtIndex:at]==']')
+    return [NSArray array];
+
+   for(;;){
+    unichar   kind=0;
+    NSString *text=nextJSONValue(json,&at,&kind);
+
+    if(text==nil)
+     return nil;
+    [result addObject:arrayElementFromJSON(text,kind,type)];
+
+    at=skipJSONSpace(json,at);
+    if(at>=length)
+     return nil;
+    if([json characterAtIndex:at]==']')
+     return [NSArray arrayWithArray:result];
+    if([json characterAtIndex:at]!=',')
+     return nil;
+    at++;
+   }
+}
+
+/* ------------------------------------------------------------------ */
 #pragma mark - Values to and from text parameters
 /* ------------------------------------------------------------------ */
 
@@ -848,6 +1188,17 @@ static id parameterFromData(NSData *data){
 static id textParameterForAttribute(NSAttributeDescription *attribute,id value){
    if(value==nil || value==[NSNull null])
     return nil;
+
+   /* An array of values is its JSON. */
+   NSAttributeType elementType=arrayElementType(attribute);
+
+   if(elementType!=NSUndefinedAttributeType){
+    NSString *json=JSONFromArrayValue(value,elementType);
+
+    if(json==nil)
+     NSLog(@"The value of %@ is not an array of %@ values: %@",[attribute name],[[attribute userInfo] objectForKey:CDArrayElementTypeKey],value);
+    return json;
+   }
 
    switch([attribute attributeType]){
     case NSInteger16AttributeType:
@@ -885,6 +1236,11 @@ static id textParameterForAttribute(NSAttributeDescription *attribute,id value){
 static id attributeValueFromResult(id<CDSQLResult> result,int row,int column,NSAttributeDescription *attribute){
    if([result isNullAtRow:row column:column])
     return nil;
+
+   NSAttributeType elementType=arrayElementType(attribute);
+
+   if(elementType!=NSUndefinedAttributeType)
+    return arrayValueFromJSON([result stringAtRow:row column:column],elementType);
 
    switch([attribute attributeType]){
     case NSInteger16AttributeType:
@@ -1166,6 +1522,11 @@ enum {
    the store's metadata records them - FreeCoreData's own key, as Apple's
    stores keep keys of their own there. */
 static NSString * const CDSQLExternalColumnsKey=@"CDSQLExternalStorageColumns";
+
+/* Which columns hold arrays of values as JSON, and of which element type
+   ("TABLE.COLUMN" -> "String"): what a column holds when the model no
+   longer says, so that it can be read back into an archive. */
+static NSString * const CDSQLArrayColumnsKey=@"CDSQLArrayColumns";
 
 static BOOL attributeStoresExternally(NSPropertyDescription *property){
    return [property isKindOfClass:[NSAttributeDescription class]] &&
@@ -1584,7 +1945,7 @@ static NSString *externalReferenceName(NSData *stored){
      NSString               *source=generatedColumnSourceName(attribute,entity);
      NSMutableDictionary    *spec=[NSMutableDictionary dictionaryWithObjectsAndKeys:
                                       column,@"name",
-                                      [self columnTypeForAttributeType:[attribute attributeType]],@"type",
+                                      [self _columnTypeForAttribute:attribute],@"type",
                                       nil];
 
      if(source!=nil)
@@ -1605,6 +1966,15 @@ static NSString *externalReferenceName(NSData *stored){
       [specs addObject:[NSDictionary dictionaryWithObjectsAndKeys:foreignKeyOrderColumn(incoming),@"name",[self _bigIntegerType],@"type",nil]];
 
    return specs;
+}
+
+/* The DDL type of an attribute's column: its type's, or for an array of
+   values the dialect's JSON. */
+-(NSString *)_columnTypeForAttribute:(NSAttributeDescription *)attribute {
+   if(arrayElementType(attribute)!=NSUndefinedAttributeType)
+    return [self arrayColumnType];
+
+   return [self columnTypeForAttributeType:[attribute attributeType]];
 }
 
 /* The DDL for one column of the layout above. */
@@ -1803,7 +2173,7 @@ static NSString *externalReferenceName(NSData *stored){
      }
     }
 
-    if(![self _convertExternalColumnsWithError:error] || ![self _prepareHistoryTracking:error]){
+    if(![self _convertExternalColumnsWithError:error] || ![self _convertArrayColumnsWithError:error] || ![self _prepareHistoryTracking:error]){
      [self command:@"ROLLBACK" parameters:nil error:NULL];
      [self _finishExternalDataOfRequestSucceeding:NO];
      [self releaseCreationLock];
@@ -1844,6 +2214,7 @@ static NSString *externalReferenceName(NSData *stored){
                               versionHashes,NSStoreModelVersionHashesKey,
                               [[model versionIdentifiers] allObjects],NSStoreModelVersionIdentifiersKey,
                               [[externalColumns allObjects] sortedArrayUsingSelector:@selector(compare:)],CDSQLExternalColumnsKey,
+                              [self _arrayColumns:nil],CDSQLArrayColumnsKey,
                               nil];
 
    [super setMetadata:metadata];
@@ -2240,6 +2611,182 @@ static NSString * const CDSQLOuterAlias=@"t0";
 }
 
 /* ------------------------------------------------------------------ */
+#pragma mark - Asking inside an array of values
+/* ------------------------------------------------------------------ */
+
+/* One element compared with the predicate's constant, the element being
+   `value` (valueOfArrayElement:).  It is a column comparison, with two
+   differences in what NSPredicate means for an element: != holds for a
+   null element, which has no value to be equal to; and a comparison with
+   nil is left to memory, where the frameworks do not agree (gnustep-base
+   has a null element equal to nil, Apple's has nothing equal to it). */
+-(NSString *)_clauseForElement:(NSString *)value
+                   elementType:(NSAttributeType)elementType
+                      operator:(NSPredicateOperatorType)operator
+               caseInsensitive:(BOOL)caseInsensitive
+                      constant:(id)constant
+                 rhsExpression:(NSExpression *)rhs
+                      bindings:(NSMutableArray *)bindings {
+   BOOL rhsIsCollection=(operator==NSInPredicateOperatorType || operator==NSBetweenPredicateOperatorType);
+
+   if(!rhsIsCollection && constant==nil)
+    return nil;
+
+   NSString *clause=[self _clauseForColumn:value
+                                 attribute:elementAttribute(elementType)
+                                  operator:operator
+                           caseInsensitive:caseInsensitive
+                                  constant:constant
+                             rhsExpression:rhs
+                                  bindings:bindings];
+
+   if(clause!=nil && operator==NSNotEqualToPredicateOperatorType)
+    clause=[NSString stringWithFormat:@"(%@ IS NULL OR %@)",value,clause];
+
+   return clause;
+}
+
+/* ANY or ALL of an array's elements against a constant: how many elements
+   hold for it, or for ALL fail it.  ALL is "none fails it", which holds
+   for an empty array and for none at all, as it does in memory; ANY holds
+   for neither.  A count rather than EXISTS, which MySQL 8.4 answers wrongly
+   over JSON_TABLE - false for every row - and an array is small. */
+-(NSString *)_clauseForArrayColumn:(NSString *)column
+                       elementType:(NSAttributeType)elementType
+                          modifier:(NSComparisonPredicateModifier)modifier
+                          operator:(NSPredicateOperatorType)operator
+                   caseInsensitive:(BOOL)caseInsensitive
+                          constant:(id)constant
+                     rhsExpression:(NSExpression *)rhs
+                          bindings:(NSMutableArray *)bindings {
+   NSString *clause=[self _clauseForElement:[self valueOfArrayElement:@"e" elementType:elementType]
+                                elementType:elementType
+                                   operator:operator
+                            caseInsensitive:caseInsensitive
+                                   constant:constant
+                              rhsExpression:rhs
+                                   bindings:bindings];
+
+   if(clause==nil)
+    return nil;
+
+   NSString *elements=[self elementsOfArrayColumn:column elementType:elementType alias:@"e"];
+
+   if(modifier==NSAllPredicateModifier)
+    return [NSString stringWithFormat:@"(SELECT COUNT(*) FROM %@ WHERE (%@) IS NOT TRUE) = 0",elements,clause];
+
+   return [NSString stringWithFormat:@"(SELECT COUNT(*) FROM %@ WHERE %@) > 0",elements,clause];
+}
+
+/* The predicate of SUBQUERY(tags, $t, ...) over an array, against its
+   element: $t itself, compared with constants. */
+-(NSString *)_translateElementPredicate:(NSPredicate *)predicate
+                               variable:(NSString *)variable
+                            elementType:(NSAttributeType)elementType
+                                  value:(NSString *)value
+                               bindings:(NSMutableArray *)bindings {
+   if([predicate isKindOfClass:[NSCompoundPredicate class]]){
+    NSCompoundPredicate *compound=(NSCompoundPredicate *)predicate;
+    NSMutableArray      *clauses=[NSMutableArray array];
+
+    for(NSPredicate *subpredicate in [compound subpredicates]){
+     NSString *clause=[self _translateElementPredicate:subpredicate variable:variable elementType:elementType value:value bindings:bindings];
+
+     if(clause==nil)
+      return nil;
+     [clauses addObject:clause];
+    }
+
+    switch([compound compoundPredicateType]){
+     case NSNotPredicateType:
+      return ([clauses count]==1)?[NSString stringWithFormat:@"NOT (%@)",[clauses objectAtIndex:0]]:nil;
+     case NSAndPredicateType:
+      return ([clauses count]==0)?@"TRUE":[NSString stringWithFormat:@"(%@)",[clauses componentsJoinedByString:@" AND "]];
+     case NSOrPredicateType:
+      return ([clauses count]==0)?@"FALSE":[NSString stringWithFormat:@"(%@)",[clauses componentsJoinedByString:@" OR "]];
+     default:
+      return nil;
+    }
+   }
+
+   if(![predicate isKindOfClass:[NSComparisonPredicate class]])
+    return nil;
+
+   NSComparisonPredicate  *comparison=(NSComparisonPredicate *)predicate;
+   NSComparisonPredicateOptions options=[comparison options];
+   NSExpression           *lhs=[comparison leftExpression];
+   NSExpression           *rhs=[comparison rightExpression];
+   NSPredicateOperatorType operator=[comparison predicateOperatorType];
+
+   if([comparison comparisonPredicateModifier]!=NSDirectPredicateModifier || (options&~NSCaseInsensitivePredicateOption)!=0)
+    return nil;
+
+   /* Written the other way around: 'a' == $t. */
+   if([lhs expressionType]==NSConstantValueExpressionType && [rhs expressionType]==NSVariableExpressionType){
+    NSExpression *swap=lhs; lhs=rhs; rhs=swap;
+
+    switch(operator){
+     case NSLessThanPredicateOperatorType:            operator=NSGreaterThanPredicateOperatorType; break;
+     case NSLessThanOrEqualToPredicateOperatorType:   operator=NSGreaterThanOrEqualToPredicateOperatorType; break;
+     case NSGreaterThanPredicateOperatorType:         operator=NSLessThanPredicateOperatorType; break;
+     case NSGreaterThanOrEqualToPredicateOperatorType:operator=NSLessThanOrEqualToPredicateOperatorType; break;
+     case NSEqualToPredicateOperatorType:
+     case NSNotEqualToPredicateOperatorType:
+      break;
+     default:
+      return nil;
+    }
+   }
+
+   if([lhs expressionType]!=NSVariableExpressionType || ![[lhs variable] isEqualToString:variable])
+    return nil;
+
+   BOOL rhsIsCollection=(operator==NSInPredicateOperatorType || operator==NSBetweenPredicateOperatorType);
+
+   if(!rhsIsCollection && [rhs expressionType]!=NSConstantValueExpressionType)
+    return nil;
+
+   id constant=rhsIsCollection?nil:resolvedConstantValue([rhs constantValue]);
+
+   if(constant==[NSNull null])
+    constant=nil;
+   if([constant isKindOfClass:[NSExpression class]])
+    return nil;
+
+   return [self _clauseForElement:value
+                      elementType:elementType
+                         operator:operator
+                  caseInsensitive:((options&NSCaseInsensitivePredicateOption)!=0)
+                         constant:constant
+                    rhsExpression:rhs
+                         bindings:bindings];
+}
+
+/* How many elements an array has - all of them, or those SUBQUERY's
+   predicate holds for - or NULL for no array at all, whose count in memory
+   is nil too. */
+-(NSString *)_countOfArrayColumn:(NSString *)column
+                     elementType:(NSAttributeType)elementType
+                        variable:(NSString *)variable
+                  innerPredicate:(NSPredicate *)innerPredicate
+                        bindings:(NSMutableArray *)bindings {
+   if(innerPredicate==nil)
+    return [self lengthOfArrayColumn:column];
+
+   NSString *clause=[self _translateElementPredicate:innerPredicate
+                                            variable:variable
+                                         elementType:elementType
+                                               value:[self valueOfArrayElement:@"e" elementType:elementType]
+                                            bindings:bindings];
+
+   if(clause==nil)
+    return nil;
+
+   return [NSString stringWithFormat:@"(CASE WHEN %@ IS NULL THEN NULL ELSE (SELECT COUNT(*) FROM %@ WHERE %@) END)",
+                                     column,[self elementsOfArrayColumn:column elementType:elementType alias:@"e"],clause];
+}
+
+/* ------------------------------------------------------------------ */
 #pragma mark - Counting a relationship
 /* ------------------------------------------------------------------ */
 
@@ -2533,6 +3080,32 @@ static NSString * const CDSQLOuterAlias=@"t0";
    NSExpression           *rhs=[comparison rightExpression];
    NSPredicateOperatorType operator=[comparison predicateOperatorType];
 
+   /* Membership of an array of values: 'a' IN tags, and tags CONTAINS
+      'a', which for an array is the same question (and which ignores
+      [c], so that is left to memory). */
+   if(modifier==NSDirectPredicateModifier && !caseInsensitive &&
+      ((operator==NSInPredicateOperatorType && [lhs expressionType]==NSConstantValueExpressionType && [rhs expressionType]==NSKeyPathExpressionType) ||
+       (operator==NSContainsPredicateOperatorType && [lhs expressionType]==NSKeyPathExpressionType && [rhs expressionType]==NSConstantValueExpressionType))){
+    NSExpression          *keyPath=(operator==NSInPredicateOperatorType)?rhs:lhs;
+    NSExpression          *member=(operator==NSInPredicateOperatorType)?lhs:rhs;
+    NSPropertyDescription *property=[propertiesForEntityChain(entity) objectForKey:[keyPath keyPath]];
+    id                     constant=resolvedConstantValue([member constantValue]);
+
+    if(arrayElementType(property)!=NSUndefinedAttributeType){
+     if(constant==nil || constant==[NSNull null] || [constant isKindOfClass:[NSExpression class]])
+      return nil;
+
+     return [self _clauseForArrayColumn:[NSString stringWithFormat:@"%@.%@",CDSQLOuterAlias,quoted(columnOfProperty(property))]
+                            elementType:arrayElementType(property)
+                               modifier:NSAnyPredicateModifier
+                               operator:NSEqualToPredicateOperatorType
+                        caseInsensitive:NO
+                               constant:constant
+                          rhsExpression:member
+                               bindings:bindings];
+    }
+   }
+
    /* Normalize to <keypath> <operator> <constant>, flipping the operator
       when the predicate was written the other way around. */
    if([lhs expressionType]==NSConstantValueExpressionType && [rhs expressionType]==NSKeyPathExpressionType){
@@ -2584,7 +3157,30 @@ static NSString * const CDSQLOuterAlias=@"t0";
      }
 
      NSUInteger  mark=[bindings count];
-     NSString   *subquery=[self _countSubqueryForKeyPath:countedKeyPath entity:entity variable:countVariable innerPredicate:countPredicate bindings:bindings];
+     NSString   *subquery=nil;
+
+     /* An array of values counts its elements.  Its count is nil when it
+        has none at all, which only != holds for. */
+     NSPropertyDescription *counted=[propertiesForEntityChain(entity) objectForKey:countedKeyPath];
+
+     if(arrayElementType(counted)!=NSUndefinedAttributeType){
+      subquery=[self _countOfArrayColumn:[NSString stringWithFormat:@"%@.%@",CDSQLOuterAlias,quoted(columnOfProperty(counted))]
+                             elementType:arrayElementType(counted)
+                                variable:countVariable
+                          innerPredicate:countPredicate
+                                bindings:bindings];
+
+      if(subquery==nil){
+       while([bindings count]>mark)
+        [bindings removeLastObject];
+       return nil;
+      }
+      if(operator==NSNotEqualToPredicateOperatorType)
+       return [NSString stringWithFormat:@"COALESCE(%@ <> %lld, TRUE)",subquery,[count longLongValue]];
+      return [NSString stringWithFormat:@"%@ %@ %lld",subquery,operatorSQL,[count longLongValue]];
+     }
+
+     subquery=[self _countSubqueryForKeyPath:countedKeyPath entity:entity variable:countVariable innerPredicate:countPredicate bindings:bindings];
 
      if(subquery==nil){
       while([bindings count]>mark)
@@ -2706,10 +3302,21 @@ static NSString * const CDSQLOuterAlias=@"t0";
                                       [where componentsJoinedByString:@" AND "]];
    }
 
-   if(modifier!=NSDirectPredicateModifier)
-    return nil;
-
    NSPropertyDescription *property=[propertiesForEntityChain(entity) objectForKey:keyPath];
+
+   if(modifier!=NSDirectPredicateModifier){
+    if(arrayElementType(property)==NSUndefinedAttributeType)
+     return nil;
+
+    return [self _clauseForArrayColumn:[NSString stringWithFormat:@"%@.%@",CDSQLOuterAlias,quoted(columnOfProperty(property))]
+                           elementType:arrayElementType(property)
+                              modifier:modifier
+                              operator:operator
+                       caseInsensitive:caseInsensitive
+                              constant:constant
+                         rhsExpression:rhs
+                              bindings:bindings];
+   }
 
    NSString *column=[NSString stringWithFormat:@"%@.%@",CDSQLOuterAlias,quoted((property!=nil)?columnOfProperty(property):columnNameForProperty(keyPath))];
 
@@ -3575,6 +4182,35 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
    return [self _projectionQueryForRequest:request entity:entity whereSQL:whereSQL bindings:bindings joins:sortJoins orderBySQL:orderBySQL names:[NSMutableArray array] resultTypes:nil]!=nil;
 }
 
+/* Answers whether a fetch of this request would be answered by the
+   database whole: its predicate translated with nothing left over to
+   evaluate in memory, and its sort descriptors with nothing left to sort
+   there.  A caller with a bound of its own - so many rows read and no
+   more - asks this, by respondsToSelector:, before it fetches, since the
+   fetch itself answers rightly either way and only how much it reads
+   differs.  As with -_canShapeDictionaryRequest:, the answer is the
+   translation the fetch would make, not a guess. */
+-(BOOL)_answersFetchRequestInDatabase:(NSFetchRequest *)request {
+   NSEntityDescription *entity=[self _entityForFetchRequest:request];
+
+   if(entity==nil)
+    return NO;
+
+   if([request predicate]!=nil){
+    NSPredicate *residual=nil;
+
+    [self _translatePredicate:[request predicate] entity:entity bindings:[NSMutableArray array] residual:&residual];
+    if(residual!=nil)
+     return NO;
+   }
+
+   if([request resultType]!=NSCountResultType && [[request sortDescriptors] count]>0 &&
+      [self _translateSortDescriptors:[request sortDescriptors] entity:entity joins:[NSMutableArray array] joinedBy:[NSMutableDictionary dictionary]]==nil)
+    return NO;
+
+   return YES;
+}
+
 /* ------------------------------------------------------------------ */
 #pragma mark - Fetching
 /* ------------------------------------------------------------------ */
@@ -3663,12 +4299,22 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
 
 /* [request entity] is nil for a request built from an entity name alone. */
 -(NSEntityDescription *)_entityForFetchRequest:(NSFetchRequest *)request {
+   NSString *name=[request entityName];
+
+   /* A request made with an entity's name has no entity until a context
+      has run it - asking it for one then raises, on both frameworks - and
+      a caller may ask -_answersFetchRequestInDatabase: before it does. */
+   if(name!=nil){
+    NSEntityDescription *named=[[[[self persistentStoreCoordinator] managedObjectModel] entitiesByName] objectForKey:name];
+
+    if(named!=nil)
+     return named;
+   }
+
    NSEntityDescription *entity=[request entity];
 
    if(entity!=nil)
     return entity;
-
-   NSString *name=[request entityName];
 
    if(name==nil)
     return nil;
@@ -4171,7 +4817,7 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
     NSPropertyDescription *property=[properties objectForKey:name];
 
     if([property isKindOfClass:[NSAttributeDescription class]])
-     [types setObject:[self columnTypeForAttributeType:[(NSAttributeDescription *)property attributeType]] forKey:columnOf(entity,name)];
+     [types setObject:[self _columnTypeForAttribute:(NSAttributeDescription *)property] forKey:columnOf(entity,name)];
     else if([property isKindOfClass:[NSRelationshipDescription class]] && ![(NSRelationshipDescription *)property isToMany])
      [types setObject:[self _bigIntegerType] forKey:columnOf(entity,name)];
    }
@@ -5208,6 +5854,150 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
    return [self _writeMetadata:metadata error:error];
 }
 
+/* The columns of this store's array attributes, "TABLE.COLUMN" -> their
+   element type's name; and, into transformable, the columns of all its
+   Transformable attributes, arrays or not, -> the attribute. */
+-(NSDictionary *)_arrayColumns:(NSMutableDictionary *)transformable {
+   NSMutableDictionary *arrays=[NSMutableDictionary dictionary];
+
+   for(NSEntityDescription *entity in [self _storeEntities])
+    for(NSPropertyDescription *property in [propertiesForEntityChain(entity) allValues]){
+     if(![property isKindOfClass:[NSAttributeDescription class]] || [(NSAttributeDescription *)property attributeType]!=NSTransformableAttributeType)
+      continue;
+
+     NSString *column=[NSString stringWithFormat:@"%@.%@",tableNameForEntity(entity),columnOf(entity,[property name])];
+
+     [transformable setObject:property forKey:column];
+     if(arrayElementType(property)!=NSUndefinedAttributeType)
+      [arrays setObject:[[property userInfo] objectForKey:CDArrayElementTypeKey] forKey:column];
+    }
+   return arrays;
+}
+
+static NSError *arrayConversionError(NSInteger code,NSString *reason){
+   return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:[NSDictionary dictionaryWithObject:reason forKey:NSLocalizedDescriptionKey]];
+}
+
+/* The columns of Transformable attributes brought into the form the model
+   asks for: an archive becoming the JSON of an array of values when the
+   attribute is marked as one, the JSON becoming an archive again when the
+   mark is taken away, and an array's JSON rewritten when its element type
+   changes.  The mark is userInfo, which no version hash covers, so this is
+   checked on every open, as the external storage format is; but it
+   changes what the database holds, so it is done only when the options
+   allow migrating the schema, and the store is refused otherwise.  The
+   values cannot be converted by the database, being keyed archives, so
+   each row is read and written again, into a new column that then takes
+   the old one's place. */
+-(BOOL)_convertArrayColumnsWithError:(NSError **)error {
+   NSMutableDictionary *transformable=[NSMutableDictionary dictionary];
+   NSDictionary        *arrays=[self _arrayColumns:transformable];
+   NSDictionary        *recorded=[[self metadata] objectForKey:CDSQLArrayColumnsKey];
+   NSString            *arrayType=[self introspectedTypeForColumnType:[self arrayColumnType]];
+   NSMutableDictionary *tableColumns=[NSMutableDictionary dictionary];
+   NSMutableArray      *work=[NSMutableArray array];
+
+   if(![recorded isKindOfClass:[NSDictionary class]])
+    recorded=[NSDictionary dictionary];
+
+   for(NSString *column in [[transformable allKeys] sortedArrayUsingSelector:@selector(compare:)]){
+    NSArray      *parts=[column componentsSeparatedByString:@"."];
+    NSString     *table=[parts objectAtIndex:0];
+    NSDictionary *actual=[tableColumns objectForKey:table];
+
+    if(actual==nil){
+     actual=[self _columnTypesForTable:table generated:nil]?:[NSDictionary dictionary];
+     [tableColumns setObject:actual forKey:table];
+    }
+
+    NSString *actualType=[actual objectForKey:[parts objectAtIndex:1]];
+
+    if(actualType==nil)
+     continue;
+
+    BOOL            holdsJSON=[actualType isEqualToString:arrayType];
+    NSAttributeType elementType=arrayElementType([transformable objectForKey:column]);
+    NSAttributeType recordedType=arrayElementTypeNamed([recorded objectForKey:column]);
+
+    if(elementType!=NSUndefinedAttributeType ? (!holdsJSON || (recordedType!=NSUndefinedAttributeType && recordedType!=elementType)) : holdsJSON)
+     [work addObject:column];
+   }
+
+   if([work count]==0){
+    if([arrays isEqualToDictionary:recorded] || [self isReadOnly])
+     return YES;
+
+    NSMutableDictionary *metadata=[NSMutableDictionary dictionaryWithDictionary:[self metadata]];
+
+    [metadata setObject:arrays forKey:CDSQLArrayColumnsKey];
+    [super setMetadata:metadata];
+    return [self _writeMetadata:metadata error:error];
+   }
+
+   id migrateOption=[[self options] objectForKey:CDSQLStoreMigrateSchemaOption];
+
+   if([self isReadOnly] || !([migrateOption respondsToSelector:@selector(boolValue)] && [migrateOption boolValue])){
+    if(error!=NULL)
+     *error=arrayConversionError(NSPersistentStoreIncompatibleVersionHashError,
+                                 [NSString stringWithFormat:@"The model marks %@ differently as arrays of values than the store holds them.  Pass CDSQLStoreMigrateSchemaOption to convert them in place.",[work componentsJoinedByString:@", "]]);
+    return NO;
+   }
+
+   for(NSString *column in work){
+    NSArray                *parts=[column componentsSeparatedByString:@"."];
+    NSString               *table=[parts objectAtIndex:0],*name=[parts objectAtIndex:1];
+    NSString               *converted=[NSString stringWithFormat:@"%@_CDNEW",name];
+    NSAttributeDescription *attribute=[transformable objectForKey:column];
+    NSAttributeType         elementType=arrayElementType(attribute);
+    NSAttributeType         fromType=arrayElementTypeNamed([recorded objectForKey:column]);
+    BOOL                    fromJSON=[[[tableColumns objectForKey:table] objectForKey:name] isEqualToString:arrayType];
+    NSString               *newType=(elementType!=NSUndefinedAttributeType)?[self arrayColumnType]:[self columnTypeForAttributeType:NSTransformableAttributeType];
+
+    if(fromType==NSUndefinedAttributeType)
+     fromType=NSStringAttributeType;
+
+    if(![self _command:[NSString stringWithFormat:@"ALTER TABLE %@ ADD COLUMN %@ %@",quoted(table),quoted(converted),newType] parameters:nil error:error])
+     return NO;
+
+    id<CDSQLResult> rows=[self execute:[NSString stringWithFormat:@"SELECT \"Z_PK\", %@ FROM %@ WHERE %@ IS NOT NULL",quoted(name),quoted(table),quoted(name)] parameters:nil error:error];
+    int             row;
+
+    if(rows==nil)
+     return NO;
+
+    for(row=0;row<(int)[rows rowCount];row++){
+     id value=fromJSON?arrayValueFromJSON([rows stringAtRow:row column:1],fromType)
+                      :transformableValueFromData(attribute,[rows dataAtRow:row column:1]);
+     id parameter=nil;
+
+     if(value!=nil)
+      parameter=(elementType!=NSUndefinedAttributeType)?(id)JSONFromArrayValue(value,elementType):(id)dataFromTransformableValue(attribute,value);
+
+     if(parameter==nil){
+      if(error!=NULL)
+       *error=arrayConversionError(NSPersistentStoreIncompatibleSchemaError,
+                                   [NSString stringWithFormat:@"The value of %@ in row %lld cannot be converted to %@.",column,[rows longLongAtRow:row column:0],
+                                       (elementType!=NSUndefinedAttributeType)?[NSString stringWithFormat:@"an array of %@ values",[[attribute userInfo] objectForKey:CDArrayElementTypeKey]]:@"an archive"]);
+      return NO;
+     }
+
+     if(![self command:[NSString stringWithFormat:@"UPDATE %@ SET %@ = $1 WHERE \"Z_PK\" = %lld",quoted(table),quoted(converted),[rows longLongAtRow:row column:0]]
+            parameters:[NSArray arrayWithObject:parameter] error:error])
+      return NO;
+    }
+
+    if(![self _command:[NSString stringWithFormat:@"ALTER TABLE %@ DROP COLUMN %@",quoted(table),quoted(name)] parameters:nil error:error] ||
+       ![self command:[self renameColumnSQLForTable:table from:converted definition:[NSString stringWithFormat:@"%@ %@",quoted(name),newType]] parameters:nil error:error])
+     return NO;
+   }
+
+   NSMutableDictionary *metadata=[NSMutableDictionary dictionaryWithDictionary:[self metadata]];
+
+   [metadata setObject:arrays forKey:CDSQLArrayColumnsKey];
+   [super setMetadata:metadata];
+   return [self _writeMetadata:metadata error:error];
+}
+
 /* After a write request: what it wrote goes if it failed, and what it let
    go of goes if it succeeded. */
 -(void)_finishExternalDataOfRequestSucceeding:(BOOL)succeeded {
@@ -5638,6 +6428,17 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
     /* Both sides in the database's own spelling: the DDL type may carry a
        length or a collation that information_schema does not report. */
     if([existingType isEqualToString:[self introspectedTypeForColumnType:type]])
+     continue;
+
+    /* A Transformable column becoming an array of values, or ceasing to
+       be one, is not a change of type the database can make: its values
+       are rewritten, by -_convertArrayColumnsWithError:, after this. */
+    NSPropertyDescription *columnProperty=[propertyOfColumn objectForKey:name];
+    NSString              *arrayType=[self introspectedTypeForColumnType:[self arrayColumnType]];
+
+    if([columnProperty isKindOfClass:[NSAttributeDescription class]] &&
+       [(NSAttributeDescription *)columnProperty attributeType]==NSTransformableAttributeType &&
+       ([existingType isEqualToString:arrayType] || [[self introspectedTypeForColumnType:type] isEqualToString:arrayType]))
      continue;
 
     if(![self columnTypeChangeIsSafeFrom:existingType to:[self introspectedTypeForColumnType:type]])

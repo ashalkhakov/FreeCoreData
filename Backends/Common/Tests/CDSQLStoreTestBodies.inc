@@ -4656,3 +4656,357 @@ static NSManagedObjectModel *CDSQLSiblingColumnsModelWithTags(void)
     XCTAssertEqualObjects([self siblingUnitIndexesInContext:context], made);
     [self destroySiblingColumnsSchema];
 }
+
+/* -- arrays of values -------------------------------------------------- */
+
+/* A Bag: a name, and an array of values of each element type - Transformable
+   attributes marked with the element type (CDArrayElementType), which the
+   SQL stores keep as JSON and ask inside, and Apple's Core Data ignores. */
+static NSDictionary *CDSQLArrayAttributes(void)
+{
+    return @{ @"tags" : @"String", @"counts" : @"Integer 64", @"smalls" : @"Integer 16",
+              @"scores" : @"Double", @"ratios" : @"Float", @"amounts" : @"Decimal",
+              @"flags" : @"Boolean", @"days" : @"Date", @"ids" : @"UUID" };
+}
+
+static NSManagedObjectModel *CDSQLArrayModel(BOOL marked)
+{
+    NSEntityDescription *bag = [[NSEntityDescription alloc] init];
+    [bag setName:@"Bag"];
+    [bag setManagedObjectClassName:@"NSManagedObject"];
+
+    NSAttributeDescription *name = [[NSAttributeDescription alloc] init];
+    [name setName:@"name"];
+    [name setAttributeType:NSStringAttributeType];
+    [name setOptional:YES];
+
+    NSMutableArray *properties = [NSMutableArray arrayWithObject:name];
+    NSDictionary *arrays = CDSQLArrayAttributes();
+
+    for (NSString *key in [[arrays allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+        NSAttributeDescription *attribute = [[NSAttributeDescription alloc] init];
+        [attribute setName:key];
+        [attribute setAttributeType:NSTransformableAttributeType];
+        [attribute setOptional:YES];
+        if (marked)
+            [attribute setUserInfo:@{ @"CDArrayElementType" : arrays[key] }];
+        [properties addObject:attribute];
+    }
+    [bag setProperties:properties];
+
+    NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+    [model setEntities:@[ bag ]];
+    return model;
+}
+
+/* The store's schema made again for a model of Bags. */
+- (void)useArrayModel
+{
+    self.context = nil;
+    NSError *error = nil;
+    XCTAssertTrue([[self storeClass] destroyStoreAtURL:self.storeURL options:self.storeOptions error:&error], @"%@", error);
+    self.model = CDSQLArrayModel(YES);
+    self.context = [self newContext];
+}
+
+- (NSManagedObject *)insertBagNamed:(NSString *)name values:(NSDictionary *)values inContext:(NSManagedObjectContext *)context
+{
+    NSManagedObject *bag = [NSEntityDescription insertNewObjectForEntityForName:@"Bag" inManagedObjectContext:context];
+    [bag setValue:name forKey:@"name"];
+    for (NSString *key in values)
+        [bag setValue:(values[key] == [NSNull null]) ? nil : values[key] forKey:key];
+    return bag;
+}
+
+- (NSArray *)bagsWithPredicate:(NSPredicate *)predicate inContext:(NSManagedObjectContext *)context
+{
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Bag"];
+    [fetch setPredicate:predicate];
+    NSError *error = nil;
+    NSArray *result = [context executeFetchRequest:fetch error:&error];
+    XCTAssertNotNil(result, @"%@: %@", predicate, error);
+    return result;
+}
+
+static NSArray *CDSQLNamesOf(NSArray *objects)
+{
+    return [[objects valueForKey:@"name"] sortedArrayUsingSelector:@selector(compare:)];
+}
+
+/* What a fetch with the predicate answers is what the predicate holds for
+   among all the rows, evaluated in memory; and, where translated says so,
+   the store answers it in the database whole. */
+- (void)assertBagPredicate:(NSString *)format arguments:(NSArray *)arguments translated:(BOOL)translated inContext:(NSManagedObjectContext *)context
+{
+    NSPredicate *predicate = [NSPredicate predicateWithFormat:format argumentArray:arguments];
+    NSArray *all = [self bagsWithPredicate:nil inContext:context];
+    NSArray *expected = CDSQLNamesOf([all filteredArrayUsingPredicate:predicate]);
+
+    XCTAssertEqualObjects(CDSQLNamesOf([self bagsWithPredicate:predicate inContext:context]), expected, @"%@", format);
+
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Bag"];
+    [fetch setPredicate:predicate];
+    id store = [[[context persistentStoreCoordinator] persistentStores] firstObject];
+    XCTAssertTrue([store respondsToSelector:@selector(_answersFetchRequestInDatabase:)]);
+    XCTAssertEqual([store _answersFetchRequestInDatabase:fetch], translated, @"%@", format);
+}
+
+static NSDate *CDSQLDay(int day)
+{
+    return [NSDate dateWithTimeIntervalSinceReferenceDate:day * 86400.0 + 0.25];
+}
+
+static NSUUID *CDSQLUUID(NSString *string)
+{
+    return [[NSUUID alloc] initWithUUIDString:string];
+}
+
+/* Bags of every element type - empty, absent, one element, several - for
+   the predicates below. */
+- (void)fillBagsInContext:(NSManagedObjectContext *)context
+{
+    NSDecimalNumber *(^decimal)(NSString *) = ^(NSString *s) { return [NSDecimalNumber decimalNumberWithString:s]; };
+
+    [self insertBagNamed:@"absent" values:@{} inContext:context];
+    [self insertBagNamed:@"empty" values:@{ @"tags" : @[], @"counts" : @[], @"smalls" : @[], @"scores" : @[], @"ratios" : @[],
+                                             @"amounts" : @[], @"flags" : @[], @"days" : @[], @"ids" : @[] } inContext:context];
+    [self insertBagNamed:@"one" values:@{ @"tags" : @[ @"a" ], @"counts" : @[ @3 ], @"smalls" : @[ @(-2) ], @"scores" : @[ @0.1 ],
+                                           @"ratios" : @[ @0.25f ], @"amounts" : @[ decimal(@"1.5") ], @"flags" : @[ @YES ],
+                                           @"days" : @[ CDSQLDay(3) ], @"ids" : @[ CDSQLUUID(@"00000000-0000-0000-0000-00000000000A") ] }
+               inContext:context];
+    [self insertBagNamed:@"several" values:@{ @"tags" : @[ @"abc", @"B", @"it's \"quoted\"", @"zz" ],
+                                               @"counts" : @[ @1, @9007199254740993LL, @(-7) ],
+                                               @"smalls" : @[ @5, @300 ], @"scores" : @[ @0.75, @1e300, @(-2.5) ],
+                                               @"ratios" : @[ @0.75f, @2.5f ], @"amounts" : @[ decimal(@"12345678901234567890.125"), decimal(@"-1") ],
+                                               @"flags" : @[ @NO, @NO ], @"days" : @[ CDSQLDay(1), CDSQLDay(10) ],
+                                               @"ids" : @[ CDSQLUUID(@"00000000-0000-0000-0000-00000000000B"), CDSQLUUID(@"F0000000-0000-0000-0000-000000000000") ] }
+               inContext:context];
+    [self insertBagNamed:@"mixed" values:@{ @"tags" : @[ @"a", @"ABD", @"é😀" ], @"counts" : @[ @3, @4 ], @"smalls" : @[ @0 ],
+                                             @"scores" : @[ @0.5 ], @"ratios" : @[ @0.1f ], @"amounts" : @[ decimal(@"1.50") ],
+                                             @"flags" : @[ @YES, @NO ], @"days" : @[ CDSQLDay(3), CDSQLDay(4) ],
+                                             @"ids" : @[ CDSQLUUID(@"00000000-0000-0000-0000-00000000000A") ] }
+               inContext:context];
+}
+
+/* Each element type comes back as it went in: the values, their order,
+   and an absent array apart from an empty one. */
+- (void)testArraysOfValuesRoundTrip
+{
+    if (![self databaseAvailable]) return;
+    [self useArrayModel];
+
+    NSDictionary *values = @{
+        @"tags" : @[ @"plain", @"it's", @"\"quoted\"", @"back\\slash", @"line\nbreak\ttab", @"é😀", @"", [NSNull null] ],
+        @"counts" : @[ @0, @(-1), @9223372036854775807LL, @(-9223372036854775807LL - 1), @9007199254740993LL ],
+        @"smalls" : @[ @(-32768), @32767 ],
+        @"scores" : @[ @0.1, @(1.0 / 3.0), @1e300, @(-5e-324), @(INFINITY), @(-INFINITY) ],
+        @"ratios" : @[ @0.1f, @3.4e38f ],
+        @"amounts" : @[ [NSDecimalNumber decimalNumberWithString:@"12345678901234567890.123456789"], [NSDecimalNumber decimalNumberWithString:@"-0.5"] ],
+        @"flags" : @[ @YES, @NO, @YES ],
+        @"days" : @[ [NSDate dateWithTimeIntervalSinceReferenceDate:123456789.123456], CDSQLDay(-400) ],
+        @"ids" : @[ [NSUUID UUID], CDSQLUUID(@"00000000-0000-0000-0000-000000000000") ] };
+
+    [self insertBagNamed:@"full" values:values inContext:self.context];
+    [self insertBagNamed:@"empty" values:@{ @"tags" : @[], @"counts" : @[] } inContext:self.context];
+    [self insertBagNamed:@"absent" values:@{} inContext:self.context];
+    if (![self save]) return;
+
+    NSManagedObjectContext *reopened = [self newContext];
+    NSManagedObject *full = [[self bagsWithPredicate:[NSPredicate predicateWithFormat:@"name == 'full'"] inContext:reopened] firstObject];
+
+    for (NSString *key in values)
+        XCTAssertEqualObjects([full valueForKey:key], values[key], @"%@", key);
+
+    NSManagedObject *empty = [[self bagsWithPredicate:[NSPredicate predicateWithFormat:@"name == 'empty'"] inContext:reopened] firstObject];
+    XCTAssertEqualObjects([empty valueForKey:@"tags"], @[]);
+    XCTAssertEqualObjects([empty valueForKey:@"counts"], @[]);
+    XCTAssertNil([empty valueForKey:@"scores"]);
+
+    NSManagedObject *absent = [[self bagsWithPredicate:[NSPredicate predicateWithFormat:@"name == 'absent'"] inContext:reopened] firstObject];
+    XCTAssertNil([absent valueForKey:@"tags"]);
+
+    /* A NaN, kept as text, comes back a NaN. */
+    [full setValue:@[ @(NAN) ] forKey:@"scores"];
+    if (![reopened save:NULL]) { XCTFail(@"could not save a NaN"); return; }
+    NSManagedObjectContext *third = [self newContext];
+    NSManagedObject *again = [[self bagsWithPredicate:[NSPredicate predicateWithFormat:@"name == 'full'"] inContext:third] firstObject];
+    double nan = [[[again valueForKey:@"scores"] firstObject] doubleValue];
+    XCTAssertTrue(nan != nan, @"%g", nan);
+}
+
+/* The forms a predicate asks inside an array with, for each element type:
+   what the store answers is what memory does, and it answers them in the
+   database. */
+- (void)testPredicatesOverArraysAgreeWithMemory
+{
+    if (![self databaseAvailable]) return;
+    [self useArrayModel];
+    [self fillBagsInContext:self.context];
+    if (![self save]) return;
+
+    NSManagedObjectContext *context = [self newContext];
+    NSArray *formats = @[
+        @"ANY tags == 'a'", @"ANY tags != 'a'", @"ANY tags ==[c] 'b'", @"ANY tags !=[c] 'abd'",
+        @"ANY tags BEGINSWITH 'ab'", @"ANY tags BEGINSWITH[c] 'ab'", @"ANY tags ENDSWITH 'c'", @"ANY tags CONTAINS 'quote'",
+        @"ANY tags LIKE 'a*'", @"ANY tags < 'b'", @"ANY tags >= 'b'", @"ANY tags IN {'zz', 'B'}", @"ANY tags BETWEEN {'a', 'b'}",
+        @"ALL tags != 'a'", @"ALL tags BEGINSWITH 'a'", @"NONE tags == 'a'", @"NOT (ANY tags == 'zz')",
+        @"'a' IN tags", @"tags CONTAINS 'B'", @"tags CONTAINS 'b'",
+        @"tags.@count == 0", @"tags.@count != 0", @"tags.@count > 1", @"tags.@count <= 1",
+        @"SUBQUERY(tags, $t, $t BEGINSWITH 'a').@count > 0", @"SUBQUERY(tags, $t, $t == 'a' OR $t == 'zz').@count == 1",
+        @"SUBQUERY(tags, $t, NOT ($t BEGINSWITH 'a')).@count >= 2",
+        @"ANY counts > 3", @"ANY counts BETWEEN {2, 4}",
+        @"ALL counts >= 0", @"ANY counts IN {-7, 4}", @"3 IN counts", @"counts.@count == 2",
+        @"ANY smalls < 0", @"ANY smalls > 255", @"ANY scores > 0.5", @"ANY scores == 0.1", @"ANY scores < -1",
+        @"ANY ratios < 0.5", @"ANY ratios == 0.25", @"ANY ratios == 0.1",
+        @"ANY amounts > 1.5", @"ANY amounts == 1.5", @"ANY amounts > 1e19",
+        @"ANY flags == YES", @"ALL flags == NO", @"ANY flags != YES",
+        @"SUBQUERY(counts, $c, $c > 0 AND $c < 10).@count == 2" ];
+
+    for (NSString *format in formats)
+        [self assertBagPredicate:format arguments:nil translated:YES inContext:context];
+
+    [self assertBagPredicate:@"%@ IN tags" arguments:@[ @"it's \"quoted\"" ] translated:YES inContext:context];
+    /* A literal this large is a double to one framework's parser, so the
+       numbers are given as such. */
+    [self assertBagPredicate:@"ANY counts == %@" arguments:@[ @9007199254740993LL ] translated:YES inContext:context];
+    [self assertBagPredicate:@"ANY counts == %@" arguments:@[ @9007199254740992LL ] translated:YES inContext:context];
+    [self assertBagPredicate:@"ANY days > %@" arguments:@[ CDSQLDay(3) ] translated:YES inContext:context];
+    [self assertBagPredicate:@"ANY days == %@" arguments:@[ CDSQLDay(3) ] translated:YES inContext:context];
+    [self assertBagPredicate:@"ALL days < %@" arguments:@[ CDSQLDay(5) ] translated:YES inContext:context];
+    [self assertBagPredicate:@"ANY ids == %@" arguments:@[ CDSQLUUID(@"00000000-0000-0000-0000-00000000000A") ] translated:YES inContext:context];
+    [self assertBagPredicate:@"%@ IN ids" arguments:@[ CDSQLUUID(@"F0000000-0000-0000-0000-000000000000") ] translated:YES inContext:context];
+
+    /* Mixed with the rest of a predicate, and counted. */
+    [self assertBagPredicate:@"name BEGINSWITH 's' AND ANY counts < 0" arguments:nil translated:YES inContext:context];
+    [self assertBagPredicate:@"ANY tags == 'a' OR ANY flags == NO" arguments:nil translated:YES inContext:context];
+
+    /* A SUBQUERY over no array at all counts nil, as Apple's Foundation
+       has it, which only != holds for (gnustep-base counts 0 there). */
+    XCTAssertEqualObjects(CDSQLNamesOf([self bagsWithPredicate:[NSPredicate predicateWithFormat:@"SUBQUERY(tags, $t, $t != 'a').@count != 0"] inContext:context]),
+                          (@[ @"absent", @"mixed", @"several" ]));
+
+    NSFetchRequest *count = [NSFetchRequest fetchRequestWithEntityName:@"Bag"];
+    [count setPredicate:[NSPredicate predicateWithFormat:@"ANY tags BEGINSWITH 'a'"]];
+    XCTAssertEqual([context countForFetchRequest:count error:NULL], (NSUInteger)3);
+}
+
+/* An element with no value: != holds for it, == does not, and it counts. */
+- (void)testNullElementsAgreeWithMemory
+{
+    if (![self databaseAvailable]) return;
+    [self useArrayModel];
+    [self insertBagNamed:@"aNull" values:@{ @"tags" : @[ @"a", [NSNull null] ], @"counts" : @[ [NSNull null] ] } inContext:self.context];
+    [self insertBagNamed:@"null" values:@{ @"tags" : @[ [NSNull null] ] } inContext:self.context];
+    [self insertBagNamed:@"a" values:@{ @"tags" : @[ @"a" ], @"counts" : @[ @1 ] } inContext:self.context];
+    if (![self save]) return;
+
+    NSManagedObjectContext *context = [self newContext];
+
+    for (NSString *format in @[ @"ANY tags == 'a'", @"ANY tags != 'a'", @"ALL tags == 'a'", @"ALL tags != 'b'", @"NONE tags == 'a'",
+                                @"'a' IN tags", @"tags.@count == 2", @"ANY counts != 1", @"ANY counts == 1",
+                                @"SUBQUERY(tags, $t, $t != 'a').@count == 1" ])
+        [self assertBagPredicate:format arguments:nil translated:YES inContext:context];
+}
+
+/* What the store cannot say exactly stays in memory, and says so:
+   comparing an element with nil, which the frameworks answer differently;
+   CONTAINS[c] over an array, which ignores [c] in memory. */
+- (void)testUntranslatableArrayPredicatesStayInMemory
+{
+    if (![self databaseAvailable]) return;
+    [self useArrayModel];
+    [self fillBagsInContext:self.context];
+    if (![self save]) return;
+
+    NSManagedObjectContext *context = [self newContext];
+
+    [self assertBagPredicate:@"tags CONTAINS[c] 'b'" arguments:nil translated:NO inContext:context];
+    [self assertBagPredicate:@"tags == nil" arguments:nil translated:YES inContext:context];
+
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Bag"];
+    [fetch setPredicate:[NSPredicate predicateWithFormat:@"ANY tags == nil"]];
+    id store = [[[context persistentStoreCoordinator] persistentStores] firstObject];
+    XCTAssertFalse([store _answersFetchRequestInDatabase:fetch]);
+
+    /* And a sort on an array is not one either. */
+    [fetch setPredicate:nil];
+    [fetch setSortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]];
+    XCTAssertTrue([store _answersFetchRequestInDatabase:fetch]);
+    [fetch setSortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"tags" ascending:YES] ]];
+    XCTAssertFalse([store _answersFetchRequestInDatabase:fetch]);
+}
+
+- (NSPersistentStoreCoordinator *)coordinatorForArrayModel:(NSManagedObjectModel *)model migrating:(BOOL)migrating error:(NSError **)error
+{
+    NSMutableDictionary *options = [self.storeOptions mutableCopy];
+    if (migrating)
+        options[[self migrateSchemaOptionKey]] = @YES;
+
+    NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+    if ([coordinator addPersistentStoreWithType:[self storeType] configuration:nil URL:self.storeURL options:options error:error] == nil)
+        return nil;
+    return coordinator;
+}
+
+- (NSDictionary *)bagValuesInCoordinator:(NSPersistentStoreCoordinator *)coordinator
+{
+    NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+    [context setPersistentStoreCoordinator:coordinator];
+    NSMutableDictionary *values = [NSMutableDictionary dictionary];
+    for (NSManagedObject *bag in [self bagsWithPredicate:nil inContext:context])
+        values[[bag valueForKey:@"name"]] = [bag dictionaryWithValuesForKeys:@[ @"tags", @"counts", @"days" ]];
+    return values;
+}
+
+/* Marking an attribute an array of values, or taking the mark away, turns
+   what its column holds from archives into JSON and back - when migrating
+   is allowed, and refusing the store otherwise - and keeps the values. */
+- (void)testMarkingArraysMigratesTheirValues
+{
+    if (![self databaseAvailable]) return;
+
+    /* Archives first: the model without the marks. */
+    self.context = nil;
+    XCTAssertTrue([[self storeClass] destroyStoreAtURL:self.storeURL options:self.storeOptions error:NULL]);
+    NSError *error = nil;
+    NSPersistentStoreCoordinator *archives = [self coordinatorForArrayModel:CDSQLArrayModel(NO) migrating:NO error:&error];
+    XCTAssertNotNil(archives, @"%@", error);
+    NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+    [context setPersistentStoreCoordinator:archives];
+    [self insertBagNamed:@"one" values:@{ @"tags" : @[ @"a", @"b" ], @"counts" : @[ @1, @9007199254740993LL ], @"days" : @[ CDSQLDay(2) ] } inContext:context];
+    [self insertBagNamed:@"empty" values:@{ @"tags" : @[] } inContext:context];
+    [self insertBagNamed:@"absent" values:@{} inContext:context];
+    XCTAssertTrue([context save:&error], @"%@", error);
+    NSDictionary *before = [self bagValuesInCoordinator:archives];
+    archives = nil;
+    context = nil;
+
+    /* Marked: refused without migrating, converted with it. */
+    error = nil;
+    XCTAssertNil([self coordinatorForArrayModel:CDSQLArrayModel(YES) migrating:NO error:&error]);
+    XCTAssertEqual([error code], (NSInteger)NSPersistentStoreIncompatibleVersionHashError, @"%@", error);
+
+    error = nil;
+    NSPersistentStoreCoordinator *arrays = [self coordinatorForArrayModel:CDSQLArrayModel(YES) migrating:YES error:&error];
+    XCTAssertNotNil(arrays, @"%@", error);
+    XCTAssertEqualObjects([self bagValuesInCoordinator:arrays], before);
+
+    context = [[NSManagedObjectContext alloc] init];
+    [context setPersistentStoreCoordinator:arrays];
+    [self assertBagPredicate:@"ANY counts == %@" arguments:@[ @9007199254740993LL ] translated:YES inContext:context];
+    [self assertBagPredicate:@"'b' IN tags" arguments:nil translated:YES inContext:context];
+    arrays = nil;
+    context = nil;
+
+    /* Opened again as it now is: nothing to do, so no option needed. */
+    error = nil;
+    XCTAssertNotNil([self coordinatorForArrayModel:CDSQLArrayModel(YES) migrating:NO error:&error], @"%@", error);
+
+    /* And the marks taken away again: archives once more. */
+    error = nil;
+    XCTAssertNil([self coordinatorForArrayModel:CDSQLArrayModel(NO) migrating:NO error:&error]);
+    error = nil;
+    NSPersistentStoreCoordinator *back = [self coordinatorForArrayModel:CDSQLArrayModel(NO) migrating:YES error:&error];
+    XCTAssertNotNil(back, @"%@", error);
+    XCTAssertEqualObjects([self bagValuesInCoordinator:back], before);
+}

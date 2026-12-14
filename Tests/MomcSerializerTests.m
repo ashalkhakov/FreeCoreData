@@ -49,6 +49,11 @@ static NSString *const kRichModelXML = @""
 "    <attribute name=\"blob\" optional=\"YES\" attributeType=\"Binary\"/>\n"
 "    <attribute name=\"attachment\" optional=\"YES\" attributeType=\"Binary\" allowsExternalBinaryDataStorage=\"YES\"/>\n"
 "    <attribute name=\"payload\" optional=\"YES\" attributeType=\"Transformable\" valueTransformerName=\"NSSecureUnarchiveFromData\" customClassName=\"NSDictionary\"/>\n"
+"    <attribute name=\"keywords\" optional=\"YES\" attributeType=\"Transformable\">\n"
+"      <userInfo>\n"
+"        <entry key=\"CDArrayElementType\" value=\"String\"/>\n"
+"      </userInfo>\n"
+"    </attribute>\n"
 "    <attribute name=\"cached\" optional=\"YES\" transient=\"YES\" versionHashModifier=\"pv1\" attributeType=\"String\">\n"
 "      <userInfo>\n"
 "        <entry key=\"note\" value=\"per-property info\"/>\n"
@@ -218,6 +223,11 @@ static NSString *const kRichModelXML = @""
                           @"property-level versionHashModifier round-trips");
     XCTAssertEqualObjects([cachedB userInfo],
                           [[[articleA attributesByName] objectForKey:@"cached"] userInfo]);
+
+    /* An array of values' mark, which the SQL stores read (userInfo's
+       CDArrayElementType), is kept. */
+    XCTAssertEqualObjects([[[[articleA attributesByName] objectForKey:@"keywords"] userInfo] objectForKey:@"CDArrayElementType"], @"String");
+    XCTAssertEqualObjects([[[[articleB attributesByName] objectForKey:@"keywords"] userInfo] objectForKey:@"CDArrayElementType"], @"String");
 
     NSAttributeDescription *payloadB = [[articleB attributesByName] objectForKey:@"payload"];
     XCTAssertEqualObjects([payloadB valueTransformerName], @"NSSecureUnarchiveFromData");

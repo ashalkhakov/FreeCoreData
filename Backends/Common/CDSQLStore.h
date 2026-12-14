@@ -206,6 +206,24 @@ typedef enum {
 - (NSString *)regularExpressionForPattern:(NSString *)pattern caseInsensitive:(BOOL)caseInsensitive;
 - (NSString *)regularExpressionClauseForColumn:(NSString *)column placeholder:(NSString *)placeholder caseInsensitive:(BOOL)caseInsensitive;
 
+/* Arrays of values: a Transformable attribute whose userInfo names an
+   element type under CDArrayElementType ("String", "Integer 64", "Date"
+   ...).  Such a value is kept as JSON, in a column of arrayColumnType, and
+   a predicate over its elements is asked of a row source that makes a row
+   of each element:
+
+     (SELECT COUNT(*) FROM <elementsOfArrayColumn:...> WHERE <valueOfArrayElement:...> = $1) > 0
+
+   elementsOfArrayColumn:elementType:alias: is that row source, named
+   alias; valueOfArrayElement:elementType: is an element's value in it, of
+   the SQL type a column of the element type has (NULL for a JSON null),
+   so that it compares as such a column does; lengthOfArrayColumn: is how
+   many elements a value has, NULL for none. */
+- (NSString *)arrayColumnType;
+- (NSString *)elementsOfArrayColumn:(NSString *)column elementType:(NSUInteger)elementType alias:(NSString *)alias;
+- (NSString *)valueOfArrayElement:(NSString *)alias elementType:(NSUInteger)elementType;
+- (NSString *)lengthOfArrayColumn:(NSString *)column;
+
 /* Statements that differ */
 - (NSString *)upsertClauseForColumns:(NSArray *)columns keyColumns:(NSArray *)keyColumns;
 /* An UPDATE of rows rows of table in one statement, each to values of its
