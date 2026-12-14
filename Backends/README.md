@@ -175,6 +175,25 @@ otherwise.
 A store made with arrays of values is not one Apple's Core Data can read
 back: its SQLite store would find JSON where it expects an archive.
 
+## Composite attributes
+
+A composite attribute (`NSCompositeAttributeDescription`, Apple's from
+macOS 14) is kept as the framework's SQLite store keeps it, and as Apple's
+does: each element has a column of its own, named after the element alone
+(`ZLATITUDE`; `ZLATITUDE1` where two properties of a table share the name),
+and a composite inside a composite is stored as its elements' columns. A row
+whose elements are all NULL reads back as nil.
+
+A key path to an element is a column: `location.latitude` in a predicate
+or a sort descriptor is asked for in SQL, after to-ones too
+(`place.location.latitude`). A composite compared whole (`location == nil`)
+is evaluated in memory. So is a composite in `propertiesToFetch` or
+`propertiesToGroupBy`, for which the whole request is shaped in memory.
+Adding a composite to a model adds its columns when the store is migrated.
+
+The class is looked up by name, so the stores still load on a system whose
+Core Data has none.
+
 ## Asking whether the database answers a fetch
 
 A fetch whose predicate does not translate still answers, from memory,
