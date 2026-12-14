@@ -665,10 +665,41 @@ static void compileFetchIndexes(NSXMLElement *entityElement,NSEntityDescription 
      else
       failf(@"%@: unknown index element type '%@'",context,typeString);
 
-     if(attr(element,@"property")!=nil){
-      property=[properties objectForKey:attr(element,@"property")];
+     NSString *keyPath=attr(element,@"property");
+
+     if(keyPath!=nil && [keyPath rangeOfString:@"."].location!=NSNotFound){
+      /* A composite's element: FreeCoreData's alone (see
+         NSFetchIndexElementDescription's CDCompositeElements). */
+#if defined(GNUSTEP)
+      id composite=[properties objectForKey:[[keyPath componentsSeparatedByString:@"."] objectAtIndex:0]];
+
+      if(![composite isKindOfClass:[NSCompositeAttributeDescription class]])
+       failf(@"%@: %@ has no composite attribute for %@",context,[entity name],keyPath);
+      @try {
+       NSFetchIndexElementDescription *indexElement=[NSFetchIndexElementDescription cd_indexElementWithKeyPath:keyPath
+                                                                                                    ofComposite:composite
+                                                                                                  collationType:type];
+
+       [indexElement setAscending:![order isEqualToString:@"descending"]];
+       [elements addObject:indexElement];
+      }
+      @catch(NSException *exception){
+       if(![[exception name] isEqualToString:NSInvalidArgumentException])
+        @throw;
+       failf(@"%@: %@",context,[exception reason]);
+      }
+      continue;
+#else
+      failf(@"%@: %@ is an element of a composite, which only FreeCoreData's Core Data indexes",context,keyPath);
+#endif
+     }
+     if(keyPath!=nil){
+      property=[properties objectForKey:keyPath];
       if(property==nil)
-       failf(@"%@: %@ has no property named %@",context,[entity name],attr(element,@"property"));
+       failf(@"%@: %@ has no property named %@",context,[entity name],keyPath);
+      if([property isKindOfClass:[NSAttributeDescription class]] &&
+         [(NSAttributeDescription *)property attributeType]==NSCompositeAttributeType)
+       failf(@"%@: a composite attribute cannot be an index element; its elements can, by key path (%@.<element>)",context,keyPath);
      }
      else if(attr(element,@"expression")!=nil){
       NSExpressionDescription *description=[[NSExpressionDescription alloc] init];

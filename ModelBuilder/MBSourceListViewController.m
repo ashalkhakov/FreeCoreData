@@ -211,6 +211,7 @@ typedef NS_ENUM(NSInteger, MBSourceKind) {
     case MBSelectionFetchIndex:
       return [self itemOfKind:MBSourceFetchIndex name:selection.name entity:selection.entityName];
     case MBSelectionComposite:
+    case MBSelectionCompositeElement:
       return [self itemOfKind:MBSourceComposite name:selection.name entity:nil];
     default:
       return nil;

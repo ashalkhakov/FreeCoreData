@@ -188,6 +188,9 @@ void MBReloadProperties(NSObject *object, Class root);
 @property (nonatomic, copy) NSString *compositeName;
 @property (nonatomic, copy, readonly) NSArray *compositeNames;
 @property (nonatomic, readonly, getter=isComposite) BOOL composite;
+/* An element of a composite (MBCompositeElementEditor), whose page shows
+   neither Transient, Derived nor the store's options. */
+@property (nonatomic, readonly, getter=isCompositeElement) BOOL compositeElement;
 
 @property (nonatomic, copy) NSString *renamingIdentifier;
 
@@ -329,5 +332,23 @@ void MBReloadProperties(NSObject *object, Class root);
 - (BOOL)setName:(NSString *)name ofElementAtIndex:(NSUInteger)index;
 /* Refusing a type that is not one of elementTypeNames; drops the default. */
 - (BOOL)setTypeName:(NSString *)typeName ofElementAtIndex:(NSUInteger)index;
+
+@end
+
+/* ---------------------------------------------------------------- */
+
+/* An element of a composite, as the attribute inspector edits one: its
+   optional flag, default and validation, each change made where the
+   element is and one undo step that every attribute made from the
+   composite follows.  Its name and type change as the composite's page
+   changes them (a new element); it is never transient nor derived, nor
+   made another composite here. */
+@interface MBCompositeElementEditor : MBAttributeEditor
+
++ (instancetype)editorForElementNamed:(NSString *)name
+                     ofCompositeNamed:(NSString *)compositeName
+                          modelEditor:(MBModelEditor *)modelEditor;
+
+@property (nonatomic, copy, readonly) NSString *compositeOwnerName;
 
 @end

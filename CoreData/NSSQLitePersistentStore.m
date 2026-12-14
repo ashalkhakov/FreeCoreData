@@ -386,41 +386,60 @@ static NSString *sqlDoubleLiteral(double value){
    return [NSString stringWithFormat:@"%.17g",value];
 }
 
-/* The bounding box of the circle of radius metres around a point, as a
-   condition on its columns: rows outside it are farther, so it may be
-   added to a comparison that keeps only nearer ones, and a fetch index
-   over the columns serves it.  Slightly larger than the circle, so that
-   rounding never leaves a row out; without longitudes where the circle
-   reaches a pole or the 180th meridian, and nil where it covers the
-   Earth. */
-static NSString *distanceBoundingBox(NSString *latitudeColumn,NSString *longitudeColumn,double latitude,double longitude,double radius){
+/* The bounds of the circle of radius metres around a point: the latitudes
+   of its rows, into bounds[0..1], and their longitudes, into bounds[2..3],
+   where there are any.  Slightly larger than the circle, so that rounding
+   never leaves a row out; without longitudes (NO) where the circle reaches
+   a pole or the 180th meridian.  Nothing (-1) where it covers the Earth. */
+static int distanceBounds(double latitude,double longitude,double radius,double *bounds){
    double angle=radius/CDDistanceEarthRadius;
 
    if(!isfinite(angle) || angle<0 || angle>=M_PI/2 || !isfinite(latitude) || !isfinite(longitude))
-    return nil;
+    return -1;
 
    double degrees=180.0/M_PI;
    double margin=1e-9;
    double latitudeSpan=angle*degrees*(1+margin)+margin;
-   double minimumLatitude=latitude-latitudeSpan,maximumLatitude=latitude+latitudeSpan;
-   NSString *box=[NSString stringWithFormat:@"%@ BETWEEN %@ AND %@",latitudeColumn,sqlDoubleLiteral(minimumLatitude),sqlDoubleLiteral(maximumLatitude)];
 
-   if(minimumLatitude<=-90 || maximumLatitude>=90)
-    return box;
+   bounds[0]=latitude-latitudeSpan;
+   bounds[1]=latitude+latitudeSpan;
+   if(bounds[0]<=-90 || bounds[1]>=90)
+    return NO;
 
    double cosine=cos(latitude/degrees);
    double ratio=sin(angle)/cosine;
 
    if(!(ratio<1))
-    return box;
+    return NO;
 
    double longitudeSpan=asin(ratio)*degrees*(1+margin)+margin;
 
    if(longitude-longitudeSpan<-180 || longitude+longitudeSpan>180)
+    return NO;
+
+   bounds[2]=longitude-longitudeSpan;
+   bounds[3]=longitude+longitudeSpan;
+   return YES;
+}
+
+/* The bounding box of the circle of radius metres around a point, as a
+   condition on its columns: rows outside it are farther, so it may be
+   added to a comparison that keeps only nearer ones, and a fetch index
+   over the columns serves it.  nil where it covers the Earth. */
+static NSString *distanceBoundingBox(NSString *latitudeColumn,NSString *longitudeColumn,double latitude,double longitude,double radius){
+   double bounds[4];
+   int    longitudes=distanceBounds(latitude,longitude,radius,bounds);
+
+   if(longitudes<0)
+    return nil;
+
+   NSString *box=[NSString stringWithFormat:@"%@ BETWEEN %@ AND %@",latitudeColumn,sqlDoubleLiteral(bounds[0]),sqlDoubleLiteral(bounds[1])];
+
+   if(!longitudes)
     return box;
 
    return [NSString stringWithFormat:@"%@ AND %@ BETWEEN %@ AND %@",box,longitudeColumn,
-                                     sqlDoubleLiteral(longitude-longitudeSpan),sqlDoubleLiteral(longitude+longitudeSpan)];
+                                     sqlDoubleLiteral(bounds[2]),sqlDoubleLiteral(bounds[3])];
 }
 
 /* ------------------------------------------------------------------ */
@@ -1260,6 +1279,7 @@ static int copyDatabase(sqlite3 *from,sqlite3 *to){
    [_entityIDs release];
    [_entityNamesByID release];
    [_entityIDLists release];
+   [_rtreeTables release];
    [_externalDataStore release];
    [_externalDataWritten release];
    [_externalDataReleased release];
@@ -1765,11 +1785,14 @@ static BOOL relationshipUsesJoinTable(NSRelationshipDescription *relationship){
     }
    }
 
+   [_rtreeTables removeAllObjects];
    for(NSEntityDescription *entity in entities)
     for(NSFetchIndexDescription *index in [entity indexes]){
      NSString *sql=[self _createSQLForFetchIndex:index];
 
      if(sql!=nil && !executeSQL(DATABASE,sql,error))
+      return NO;
+     if(![self _createRTreeForFetchIndex:index error:error])
       return NO;
     }
 
@@ -1829,7 +1852,9 @@ static NSString *sqlLiteralForBinding(NSDictionary *binding){
     else if(![property isKindOfClass:[NSAttributeDescription class]] || [property isTransient])
      return nil;
 
-    [columns addObject:[NSString stringWithFormat:@"%@ COLLATE BINARY %@",columnOf(entity,[property name]),[element isAscending]?@"ASC":@"DESC"]];
+    /* An element of a composite by its key path ("location.latitude"),
+       whose column is the element's. */
+    [columns addObject:[NSString stringWithFormat:@"%@ COLLATE BINARY %@",columnOf(entity,[element propertyName]),[element isAscending]?@"ASC":@"DESC"]];
    }
 
    NSString *table=tableNameForEntity(entity);
@@ -1861,6 +1886,280 @@ static NSString *sqlLiteralForBinding(NSDictionary *binding){
     sql=[sql stringByAppendingFormat:@" WHERE %@",where];
 
    return sql;
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - R-tree indexes
+/* ------------------------------------------------------------------ */
+
+/* A fetch index whose elements are R-tree ones is kept as SQLite keeps
+   such an index: an R-tree, a virtual table named as the index would be
+   (Z_<Entity>_<index name>), with a row of bounds for each row of the
+   entity's table whose indexed columns all have values, kept by triggers.
+   Apple's store on macOS makes none, and compares the columns as it would
+   without one; this store makes it, and a fetch whose predicate bounds an
+   indexed column, or keeps the points within a distance of one
+   (CDDistance.h), looks in it first for the rows that may match.  The
+   R-tree keeps 32-bit bounds rounded outward, so it never leaves a row
+   out: the predicate still decides which match.  A SQLite without the
+   R-tree module makes none, and its fetches compare the columns alone.
+
+   Elements are attributes, or elements of a composite by their key paths
+   (FreeCoreData's extension, NSFetchIndexElementDescription.h), up to the
+   five dimensions an R-tree has. */
+static id resolvedConstantValue(id value);
+static NSArray *constantCollectionFromExpression(NSExpression *expression);
+static BOOL isDistanceExpression(NSExpression *expression);
+
+static NSString *rtreeTableName(NSFetchIndexDescription *index){
+   return [NSString stringWithFormat:@"Z_%@_%@",[[index entity] name],[index name]];
+}
+
+/* The columns of an R-tree index, in the order of its elements; nil for
+   an index that is not one, or that this store cannot keep. */
+static NSArray *columnsOfRTreeIndex(NSFetchIndexDescription *index){
+   NSArray        *elements=[index elements];
+   NSMutableArray *columns=[NSMutableArray array];
+
+   if([elements count]==0 || [elements count]>5)
+    return nil;
+
+   for(NSFetchIndexElementDescription *element in elements){
+    NSPropertyDescription *property=[element property];
+
+    if([element collationType]!=NSFetchIndexElementTypeRTree ||
+       ![property isKindOfClass:[NSAttributeDescription class]] || [property isTransient])
+     return nil;
+    [columns addObject:columnOf([index entity],[element propertyName])];
+   }
+   return columns;
+}
+
+-(BOOL)_createRTreeForFetchIndex:(NSFetchIndexDescription *)index error:(NSError **)error {
+   NSArray *columns=columnsOfRTreeIndex(index);
+
+   if(columns==nil)
+    return YES;
+
+   NSString       *rtree=rtreeTableName(index);
+   NSString       *table=tableNameForEntity([index entity]);
+   NSMutableArray *dimensions=[NSMutableArray array];
+   NSMutableArray *newBounds=[NSMutableArray array],*newPresent=[NSMutableArray array];
+   NSMutableArray *rowBounds=[NSMutableArray array],*rowPresent=[NSMutableArray array];
+
+   for(NSString *column in columns){
+    [dimensions addObject:[NSString stringWithFormat:@"%@_MIN, %@_MAX",column,column]];
+    [newBounds addObject:[NSString stringWithFormat:@"NEW.%@, NEW.%@",column,column]];
+    [newPresent addObject:[NSString stringWithFormat:@"NEW.%@ IS NOT NULL",column]];
+    [rowBounds addObject:[NSString stringWithFormat:@"%@, %@",column,column]];
+    [rowPresent addObject:[NSString stringWithFormat:@"%@ IS NOT NULL",column]];
+   }
+
+   char *message=NULL;
+   NSString *create=[NSString stringWithFormat:@"CREATE VIRTUAL TABLE IF NOT EXISTS %@ USING rtree(Z_PK, %@)",rtree,[dimensions componentsJoinedByString:@", "]];
+
+   if(sqlite3_exec(DATABASE,[create UTF8String],NULL,NULL,&message)!=SQLITE_OK){
+    BOOL withoutRTree=(message!=NULL && strstr(message,"no such module")!=NULL);
+
+    sqlite3_free(message);
+    if(withoutRTree)
+     return YES;
+    return executeSQL(DATABASE,create,error);
+   }
+
+   NSString *bounds=[newBounds componentsJoinedByString:@", "];
+   NSString *present=[newPresent componentsJoinedByString:@" AND "];
+   NSArray  *statements=[NSArray arrayWithObjects:
+    [NSString stringWithFormat:@"CREATE TRIGGER IF NOT EXISTS %@_INSERT AFTER INSERT ON %@ FOR EACH ROW WHEN %@ "
+                               @"BEGIN INSERT OR REPLACE INTO %@ VALUES (NEW.Z_PK, %@); END",rtree,table,present,rtree,bounds],
+    [NSString stringWithFormat:@"CREATE TRIGGER IF NOT EXISTS %@_UPDATE AFTER UPDATE OF %@ ON %@ FOR EACH ROW "
+                               @"BEGIN DELETE FROM %@ WHERE Z_PK=OLD.Z_PK; INSERT INTO %@ SELECT NEW.Z_PK, %@ WHERE %@; END",
+                               rtree,[columns componentsJoinedByString:@", "],table,rtree,rtree,bounds,present],
+    [NSString stringWithFormat:@"CREATE TRIGGER IF NOT EXISTS %@_DELETE AFTER DELETE ON %@ FOR EACH ROW "
+                               @"BEGIN DELETE FROM %@ WHERE Z_PK=OLD.Z_PK; END",rtree,table,rtree],
+    [NSString stringWithFormat:@"INSERT OR REPLACE INTO %@ SELECT Z_PK, %@ FROM %@ WHERE %@",
+                               rtree,[rowBounds componentsJoinedByString:@", "],table,[rowPresent componentsJoinedByString:@" AND "]],
+    nil];
+
+   for(NSString *statement in statements)
+    if(!executeSQL(DATABASE,statement,error))
+     return NO;
+
+   return YES;
+}
+
+/* Whether the R-tree of an index is in the store's database. */
+-(BOOL)_hasRTreeNamed:(NSString *)name {
+   NSNumber *known=[_rtreeTables objectForKey:name];
+
+   if(known==nil){
+    known=[NSNumber numberWithBool:tableExists(DATABASE,name)];
+    if(_rtreeTables==nil)
+     _rtreeTables=[[NSMutableDictionary alloc] init];
+    [_rtreeTables setObject:known forKey:name];
+   }
+   return [known boolValue];
+}
+
+/* A finite number a constant expression has, into value. */
+static BOOL constantNumberOfExpression(id expression,double *value){
+   id constant=resolvedConstantValue(expression);
+
+   if(![constant isKindOfClass:[NSNumber class]] || !isfinite([constant doubleValue]))
+    return NO;
+   *value=[constant doubleValue];
+   return YES;
+}
+
+/* Narrows the bounds of keyPath, [low, high], to those given. */
+static void narrowBounds(NSMutableDictionary *bounds,NSString *keyPath,double low,double high){
+   NSArray *known=[bounds objectForKey:keyPath];
+
+   if(known!=nil){
+    low=MAX(low,[[known objectAtIndex:0] doubleValue]);
+    high=MIN(high,[[known objectAtIndex:1] doubleValue]);
+   }
+   [bounds setObject:[NSArray arrayWithObjects:[NSNumber numberWithDouble:low],[NSNumber numberWithDouble:high],nil] forKey:keyPath];
+}
+
+/* The bounds every row a predicate keeps lies within, by key path, into
+   bounds: of each comparison ANDed at its top of a key path with a
+   number, and of each that keeps the points within a distance of one,
+   those of the circle's box. */
+static void collectBoundsOfPredicate(NSPredicate *predicate,NSMutableDictionary *bounds){
+   if([predicate isKindOfClass:[NSCompoundPredicate class]]){
+    if([(NSCompoundPredicate *)predicate compoundPredicateType]==NSAndPredicateType)
+     for(NSPredicate *each in [(NSCompoundPredicate *)predicate subpredicates])
+      collectBoundsOfPredicate(each,bounds);
+    return;
+   }
+   if(![predicate isKindOfClass:[NSComparisonPredicate class]])
+    return;
+
+   NSComparisonPredicate  *comparison=(NSComparisonPredicate *)predicate;
+   NSExpression           *lhs=[comparison leftExpression];
+   NSExpression           *rhs=[comparison rightExpression];
+   NSPredicateOperatorType operator=[comparison predicateOperatorType];
+   double                  low=-INFINITY,high=INFINITY,value;
+
+   if([comparison comparisonPredicateModifier]!=NSDirectPredicateModifier)
+    return;
+
+   /* 5 > x is x < 5. */
+   if([lhs expressionType]==NSConstantValueExpressionType && operator!=NSBetweenPredicateOperatorType){
+    NSExpression *swap=lhs;
+
+    lhs=rhs;
+    rhs=swap;
+    switch(operator){
+     case NSLessThanPredicateOperatorType: operator=NSGreaterThanPredicateOperatorType; break;
+     case NSLessThanOrEqualToPredicateOperatorType: operator=NSGreaterThanOrEqualToPredicateOperatorType; break;
+     case NSGreaterThanPredicateOperatorType: operator=NSLessThanPredicateOperatorType; break;
+     case NSGreaterThanOrEqualToPredicateOperatorType: operator=NSLessThanOrEqualToPredicateOperatorType; break;
+     default: break;
+    }
+   }
+
+   switch(operator){
+    case NSLessThanPredicateOperatorType:
+    case NSLessThanOrEqualToPredicateOperatorType:
+     if(!constantNumberOfExpression(rhs,&high))
+      return;
+     break;
+    case NSGreaterThanPredicateOperatorType:
+    case NSGreaterThanOrEqualToPredicateOperatorType:
+     if(!constantNumberOfExpression(rhs,&low))
+      return;
+     break;
+    case NSEqualToPredicateOperatorType:
+     if(!constantNumberOfExpression(rhs,&value))
+      return;
+     low=high=value;
+     break;
+    case NSBetweenPredicateOperatorType:{
+     NSArray *range=constantCollectionFromExpression(rhs);
+
+     if([range count]!=2 || !constantNumberOfExpression([range objectAtIndex:0],&low) || !constantNumberOfExpression([range objectAtIndex:1],&high))
+      return;
+     break;
+    }
+    default:
+     return;
+   }
+
+   if([lhs expressionType]==NSKeyPathExpressionType){
+    narrowBounds(bounds,[lhs keyPath],low,high);
+    return;
+   }
+
+   /* Points within a distance of one, whose box is the circle's. */
+   if(!isDistanceExpression(lhs) || !isfinite(high) || [[lhs operand] expressionType]!=NSKeyPathExpressionType || [[lhs arguments] count]!=2)
+    return;
+
+   double point[2],box[4];
+   int    longitudes;
+
+   if(!constantNumberOfExpression([[lhs arguments] objectAtIndex:0],&point[0]) ||
+      !constantNumberOfExpression([[lhs arguments] objectAtIndex:1],&point[1]) ||
+      (longitudes=distanceBounds(point[0],point[1],high,box))<0)
+    return;
+
+   NSString *location=[[lhs operand] keyPath];
+
+   narrowBounds(bounds,[location stringByAppendingString:@".latitude"],box[0],box[1]);
+   if(longitudes)
+    narrowBounds(bounds,[location stringByAppendingString:@".longitude"],box[2],box[3]);
+}
+
+/* The rows of entity's table an R-tree index of the entity (or of one it
+   inherits from) finds within the bounds a predicate puts on its key
+   paths, as a condition on the table; that of the index whose bounds are
+   the most.  Only an index every key path of which the predicate bounds:
+   a row without a value for one is not in the R-tree, yet may match a
+   predicate that asks nothing of it.  nil when there is none. */
+-(NSString *)_rtreeConditionForPredicate:(NSPredicate *)predicate entity:(NSEntityDescription *)entity {
+   NSMutableDictionary *bounds=nil;
+   NSString            *best=nil;
+   NSUInteger           bestCount=0;
+   NSEntityDescription *declaring;
+
+   for(declaring=entity;declaring!=nil;declaring=[declaring superentity])
+    for(NSFetchIndexDescription *index in [declaring indexes]){
+     NSArray *columns=columnsOfRTreeIndex(index);
+
+     if(columns==nil)
+      continue;
+     if(bounds==nil){
+      bounds=[NSMutableDictionary dictionary];
+      collectBoundsOfPredicate(predicate,bounds);
+     }
+
+     NSMutableArray *terms=[NSMutableArray array];
+     NSUInteger      i;
+
+     for(i=0;i<[columns count];i++){
+      NSArray *range=[bounds objectForKey:[[[index elements] objectAtIndex:i] propertyName]];
+
+      if(range==nil){
+       [terms removeAllObjects];
+       break;
+      }
+
+      NSString *column=[columns objectAtIndex:i];
+      double    low=[[range objectAtIndex:0] doubleValue],high=[[range objectAtIndex:1] doubleValue];
+      if(isfinite(low))
+       [terms addObject:[NSString stringWithFormat:@"%@_MAX >= %@",column,sqlDoubleLiteral(low)]];
+      if(isfinite(high))
+       [terms addObject:[NSString stringWithFormat:@"%@_MIN <= %@",column,sqlDoubleLiteral(high)]];
+     }
+
+     if([terms count]>bestCount && [self _hasRTreeNamed:rtreeTableName(index)]){
+      bestCount=[terms count];
+      best=[NSString stringWithFormat:@"\"%@\".Z_PK IN (SELECT Z_PK FROM %@ WHERE %@)",tableNameForEntity(entity),rtreeTableName(index),[terms componentsJoinedByString:@" AND "]];
+     }
+    }
+
+   return best;
 }
 
 /* The columns a table has. */
@@ -4027,7 +4326,11 @@ static BOOL isDistanceExpression(NSExpression *expression){
    alias, so the rest of the query, and every other user of a WHERE
    clause, is untouched. */
 -(NSString *)_translatePredicate:(NSPredicate *)predicate entity:(NSEntityDescription *)entity bindings:(NSMutableArray *)bindings {
-   return [self _translatePredicate:predicate entity:entity allowingSubqueries:YES bindings:bindings];
+   NSString *clause=[self _translatePredicate:predicate entity:entity allowingSubqueries:YES bindings:bindings];
+   NSString *rtree=(clause!=nil)?[self _rtreeConditionForPredicate:predicate entity:entity]:nil;
+
+   /* An R-tree index finds the rows that may match first. */
+   return (rtree!=nil)?[NSString stringWithFormat:@"%@ AND (%@)",rtree,clause]:clause;
 }
 
 /* Translates the sort descriptors into an ORDER BY fragment, or nil when

@@ -190,6 +190,8 @@ static NSString *MBUniqueName(NSString *base, NSArray *names)
       return [self fetchIndexEditor] ? MBInspectFetchIndex : MBInspectNone;
     case MBSelectionComposite:
       return [self compositeEditor] ? MBInspectComposite : MBInspectNone;
+    case MBSelectionCompositeElement:
+      return [self attributeEditor] ? MBInspectAttribute : MBInspectNone;
     default:
       return MBInspectNone;
   }
@@ -203,6 +205,11 @@ static NSString *MBUniqueName(NSString *base, NSArray *names)
 
 - (MBAttributeEditor *)attributeEditor
 {
+  MBSelection *selection = _modelEditor.selection;
+  if (selection.kind == MBSelectionCompositeElement)
+    return [MBCompositeElementEditor editorForElementNamed:selection.elementName
+                                          ofCompositeNamed:selection.name
+                                               modelEditor:_modelEditor];
   NSEntityDescription *entity = [_modelEditor selectedEntity];
   NSPropertyDescription *property = [_modelEditor selectedProperty];
   return (entity && [property isKindOfClass:[NSAttributeDescription class]])

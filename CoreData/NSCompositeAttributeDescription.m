@@ -60,6 +60,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return @"NSDictionary";
 }
 
+/* As Apple's: a dictionary of the elements' values, and nothing else -
+   not even nil. */
+-(void)setDefaultValue:(id)value {
+   if(![value isKindOfClass:[NSDictionary class]])
+    [NSException raise:NSInvalidArgumentException format:@"Unsupported default value for composite. Must be an NSDictionary."];
+   [super setDefaultValue:value];
+}
+
 -(NSArray *)elements {
    return _elements;
 }

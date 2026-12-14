@@ -40,6 +40,18 @@ NSString *const MBModelEditorSelectionDidChangeNotification = @"MBModelEditorSel
   return [self selectionOfKind:MBSelectionComposite entityName:nil name:name configurationName:nil];
 }
 
++ (instancetype)element:(NSString *)element ofCompositeNamed:(NSString *)name
+{
+  MBSelection *selection = [self selectionOfKind:MBSelectionCompositeElement entityName:nil name:name configurationName:nil];
+  selection->_elementName = [element copy];
+  return selection;
+}
+
+- (BOOL)isOfComposite
+{
+  return _kind == MBSelectionComposite || _kind == MBSelectionCompositeElement;
+}
+
 + (instancetype)configurationNamed:(NSString *)name
 {
   return [self selectionOfKind:MBSelectionConfiguration entityName:nil name:nil configurationName:name];
@@ -61,7 +73,8 @@ static BOOL MBSameString(NSString *a, NSString *b)
   if (![other isKindOfClass:[MBSelection class]]) return NO;
   MBSelection *o = other;
   return o->_kind == _kind && MBSameString(o->_entityName, _entityName) &&
-         MBSameString(o->_name, _name) && MBSameString(o->_configurationName, _configurationName);
+         MBSameString(o->_name, _name) && MBSameString(o->_configurationName, _configurationName) &&
+         MBSameString(o->_elementName, _elementName);
 }
 
 - (NSUInteger)hash
@@ -71,8 +84,8 @@ static BOOL MBSameString(NSString *a, NSString *b)
 
 - (NSString *)description
 {
-  return [NSString stringWithFormat:@"<MBSelection %ld %@ %@ %@>", (long)_kind,
-          _entityName, _name, _configurationName];
+  return [NSString stringWithFormat:@"<MBSelection %ld %@ %@ %@ %@>", (long)_kind,
+          _entityName, _name, _configurationName, _elementName];
 }
 
 @end
@@ -635,7 +648,7 @@ static BOOL MBFail(NSError **error, NSString *message)
                                                     [uses componentsJoinedByString:@", "]]);
   [self beginEdit:@"Remove Composite Attribute"];
   [self setElements:nil ofCompositeNamed:name];
-  if (_selection.kind == MBSelectionComposite && [_selection.name isEqualToString:name])
+  if (_selection.ofComposite && [_selection.name isEqualToString:name])
     self.selection = nil;
   [self endEdit];
   return YES;
@@ -675,8 +688,17 @@ static BOOL MBFail(NSError **error, NSString *message)
   [[self inverse] renameCompositeNamed:newName to:name error:NULL];
   if (_selection.kind == MBSelectionComposite && [_selection.name isEqualToString:name])
     self.selection = [MBSelection compositeNamed:newName];
+  else if (_selection.kind == MBSelectionCompositeElement && [_selection.name isEqualToString:name])
+    self.selection = [MBSelection element:_selection.elementName ofCompositeNamed:newName];
   [self endEdit];
   return YES;
+}
+
+- (NSString *)compositeNameOfElement:(NSAttributeDescription *)element
+{
+  for (NSString *name in _composites)
+    if ([_composites[name] indexOfObjectIdenticalTo:element] != NSNotFound) return name;
+  return nil;
 }
 
 #pragma mark - Entity lifecycle

@@ -256,7 +256,23 @@ no arguments to choose, or name one directly.
   SQLite store gives each element a column of its own (`ZLATITUDE`), so
   `location.latitude` works in a predicate and a sort descriptor, in SQL. `momc` reads
   and writes Xcode's `<composite>` elements. Unlike Apple's, the XML and in-memory stores
-  keep them too. ModelBuilder edits them: see its README.
+  keep them too. ModelBuilder edits them: see its README. A default is a dictionary, as
+  Apple's must be. Migrations map them as Apple's do: an inferred mapping maps each element
+  by its key path, so a lightweight migration keeps the elements two composites share and
+  loses a value moved between a composite and an attribute of another kind (a point kept
+  as a Transformable dictionary); a mapping model of one's own moves it whole
+  (`location` from `$source.location`).
+- Spatial indexes: as Apple's, an R-tree fetch index element is a Float, Integer 16 or
+  Integer 32, and a composite is no element. FreeCoreData's own (refused by Apple's Core
+  Data and `momc`): an element of a composite by its key path, `location.latitude`, a
+  Double too, built with `+[NSFetchIndexElementDescription
+  cd_indexElementWithKeyPath:ofComposite:collationType:]` or written in the model as
+  `<fetchIndexElement property="location.latitude" type="RTree"/>`. Where Apple's
+  SQLite store makes no R-tree, this one makes a SQLite R-tree kept by triggers, and a
+  fetch whose predicate bounds every one of its key paths (with `<`, `<=`, `>`, `>=`, `==`,
+  `BETWEEN` or a distance below a radius, ANDed) looks in it first; the predicate still
+  decides. PostgreSQL keeps a point's (two elements) as a GiST index; see
+  Backends/README.md.
 - Distances: `CDDistanceExpression(@"location", 46.52, 6.63)` (`CoreData/CDDistance.h`) is
   the distance in metres from a point to a composite with `latitude` and `longitude`
   elements, as `FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63)`. It

@@ -157,8 +157,11 @@ static void MBSelectRowNamed(NSTableView *table, NSArray *names, NSString *name)
       [self.fetchIndexElementTable reloadData];
       break;
     case MBSelectionComposite:
+    case MBSelectionCompositeElement:
       [self.centerTabView selectTabViewItemAtIndex:MBCenterPageComposite];
       [self.compositeElementTable reloadData];
+      MBSelectRowNamed(self.compositeElementTable, [[self compositeElements] valueForKey:@"name"],
+                       selection.kind == MBSelectionCompositeElement ? selection.elementName : nil);
       break;
     default:
       [self.centerTabView selectTabViewItemAtIndex:MBCenterPageEntity];
@@ -189,6 +192,16 @@ static void MBSelectRowNamed(NSTableView *table, NSArray *names, NSString *name)
                            : selection.kind == MBSelectionRelationship)) {
       _modelEditor.selection = [MBSelection entityNamed:entityName];
     }
+  } else if (table == self.compositeElementTable) {
+    /* An element picked is the selection, the inspector's; none, the
+       composite's own. */
+    NSArray *names = [[self compositeElements] valueForKey:@"name"];
+    NSInteger row = table.selectedRow;
+    if (!selection.ofComposite) return;
+    if (row >= 0 && (NSUInteger)row < names.count)
+      _modelEditor.selection = [MBSelection element:names[(NSUInteger)row] ofCompositeNamed:selection.name];
+    else if (selection.kind == MBSelectionCompositeElement)
+      _modelEditor.selection = [MBSelection compositeNamed:selection.name];
   } else if (table == self.memberTable) {
     NSString *configuration = selection.configurationName;
     NSInteger row = table.selectedRow;
@@ -394,6 +407,21 @@ static void MBSelectRowNamed(NSTableView *table, NSArray *names, NSString *name)
 
 /* What an element can index: the entity's stored attributes and to-ones,
    its own and inherited, by name. */
+/* The key paths of a composite's elements that are no composites. */
+static void MBCollectElementKeyPaths(NSCompositeAttributeDescription *composite, NSString *prefix, NSMutableArray *keyPaths)
+{
+  for (NSAttributeDescription *element in composite.elements) {
+    NSString *keyPath = [NSString stringWithFormat:@"%@.%@", prefix, element.name];
+    if ([element isKindOfClass:[NSCompositeAttributeDescription class]])
+      MBCollectElementKeyPaths((NSCompositeAttributeDescription *)element, keyPath, keyPaths);
+    else
+      [keyPaths addObject:keyPath];
+  }
+}
+
+/* What an index element may be: the attributes, to-ones, and - with
+   FreeCoreData's Core Data, which indexes them - a composite's elements by
+   key path; a composite itself is none (Apple's refuses it). */
 - (NSArray *)fetchIndexPropertyChoices
 {
   NSMutableArray *names = [NSMutableArray array];
@@ -401,6 +429,12 @@ static void MBSelectRowNamed(NSTableView *table, NSArray *names, NSString *name)
   for (NSString *name in properties) {
     NSPropertyDescription *property = properties[name];
     if (property.isTransient) continue;
+    if ([property isKindOfClass:[NSCompositeAttributeDescription class]]) {
+#if GNUSTEP
+      MBCollectElementKeyPaths((NSCompositeAttributeDescription *)property, name, names);
+#endif
+      continue;
+    }
     if ([property isKindOfClass:[NSAttributeDescription class]] ||
         ([property isKindOfClass:[NSRelationshipDescription class]] && ![(NSRelationshipDescription *)property isToMany]))
       [names addObject:name];
@@ -449,7 +483,7 @@ static void MBSelectRowNamed(NSTableView *table, NSArray *names, NSString *name)
 - (MBCompositeEditor *)compositeEditor
 {
   MBSelection *selection = _modelEditor.selection;
-  return selection.kind == MBSelectionComposite
+  return selection.ofComposite
       ? [MBCompositeEditor editorForCompositeNamed:selection.name modelEditor:_modelEditor] : nil;
 }
 

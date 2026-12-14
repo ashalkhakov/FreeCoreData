@@ -584,6 +584,106 @@ static NSString *const MBCompositeModelXML =
   XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"longitude", @"attribute" ]));
 }
 
+/* An element's optional flag, default and validation, edited where it
+   is: every attribute made from its composite follows, the file keeps
+   them, and undo puts them back.  Transient, derived and another type of
+   description are no element's. */
+- (void)testAnElementsDetailsAreEditedAndReachItsAttributes
+{
+  [self openCompositeModel];
+  MBCompositeElementEditor *latitude = [MBCompositeElementEditor editorForElementNamed:@"latitude"
+                                                                      ofCompositeNamed:@"Location"
+                                                                           modelEditor:self.editor];
+  XCTAssertNotNil(latitude);
+  XCTAssertTrue(latitude.compositeElement);
+  XCTAssertFalse([latitude.typeNames containsObject:@"Composite"]);
+  XCTAssertEqualObjects(latitude.defaultNumber, @0);
+
+  latitude.optional = NO;
+  latitude.defaultNumber = @12.5;
+  latitude.validationMinNumber = @-90;
+  latitude.validationMaxNumber = @90;
+  latitude.transient = YES;
+  latitude.derivationString = @"name";
+  NSAttributeDescription *made = [self.location elements][0];
+  XCTAssertFalse(made.isOptional);
+  XCTAssertEqualObjects(made.defaultValue, @12.5);
+  XCTAssertEqual(made.validationPredicates.count, 2u);
+  XCTAssertFalse(made.isTransient);
+  XCTAssertFalse([made isKindOfClass:[NSDerivedAttributeDescription class]]);
+  NSString *xml = self.contents;
+  XCTAssertTrue([xml containsString:@"defaultValueString=\"12.5\""], @"%@", xml);
+  XCTAssertTrue([xml containsString:@"minValueString=\"-90\""], @"%@", xml);
+
+  [self.undo undo];   /* the maximum */
+  [self.undo undo];   /* the minimum */
+  [self.undo undo];   /* the default */
+  made = [self.location elements][0];
+  XCTAssertEqualObjects(made.defaultValue, @0);
+  XCTAssertEqual(made.validationPredicates.count, 0u);
+  XCTAssertFalse(made.isOptional);
+  [self.undo undo];   /* optional */
+  XCTAssertTrue([[self.location elements][0] isOptional]);
+}
+
+/* An element selected is renamed, here or on its composite's page, and
+   the selection follows; removed, its composite is selected. */
+- (void)testTheSelectionFollowsAnElement
+{
+  [self openCompositeModel];
+  self.editor.selection = [MBSelection element:@"latitude" ofCompositeNamed:@"Location"];
+  MBCompositeElementEditor *latitude = [MBCompositeElementEditor editorForElementNamed:@"latitude"
+                                                                      ofCompositeNamed:@"Location"
+                                                                           modelEditor:self.editor];
+  NSString *taken = @"longitude";
+  NSError *error = nil;
+  XCTAssertFalse([latitude validateValue:&taken forKey:@"name" error:&error]);
+  latitude.name = @"lat";
+  XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"lat", @"longitude" ]));
+  XCTAssertEqualObjects(self.editor.selection, [MBSelection element:@"lat" ofCompositeNamed:@"Location"]);
+  XCTAssertEqualObjects(latitude.name, @"lat");
+
+  MBCompositeEditor *location = [MBCompositeEditor editorForCompositeNamed:@"Location" modelEditor:self.editor];
+  location.name = @"Point";
+  XCTAssertEqualObjects(self.editor.selection, [MBSelection element:@"lat" ofCompositeNamed:@"Point"]);
+  [location removeElementAtIndex:0];
+  XCTAssertEqualObjects(self.editor.selection, [MBSelection compositeNamed:@"Point"]);
+  [self.undo undo];
+  XCTAssertEqualObjects([self elementNamesOf:self.location], (@[ @"lat", @"longitude" ]));
+}
+
+/* An element's change is undone through the editor found for it again. */
+- (void)testAnElementsEditorIsFoundForItsUndo
+{
+  [self openCompositeModel];
+  NSAttributeDescription *latitude = self.editor.composites[@"Location"][0];
+  MBEditor *editor = [MBEditor editorForSubject:latitude modelEditor:self.editor];
+  XCTAssertTrue([editor isKindOfClass:[MBCompositeElementEditor class]], @"%@", editor);
+  XCTAssertEqualObjects([(MBCompositeElementEditor *)editor compositeOwnerName], @"Location");
+}
+
+/* With FreeCoreData's Core Data, a fetch index has an element of a
+   composite by its key path; Apple's indexes none. */
+- (void)testAFetchIndexHasACompositesElementByKeyPath
+{
+  [self openCompositeModel];
+  MBEntityEditor *place = [MBEntityEditor editorForEntityNamed:@"Place" modelEditor:self.editor];
+  place.fetchIndexRows = @[ @{ @"name" : @"byPoint", @"elements" : @[
+      @{ @"property" : @"location.latitude", @"rtree" : @YES },
+      @{ @"property" : @"location.longitude", @"rtree" : @YES } ] } ];
+#if GNUSTEP
+  XCTAssertNil(place.lastError);
+  XCTAssertEqualObjects([[self.place.indexes.firstObject elements] valueForKey:@"propertyName"],
+                        (@[ @"location.latitude", @"location.longitude" ]));
+  XCTAssertEqualObjects([place.fetchIndexRows.firstObject[@"elements"] valueForKey:@"property"],
+                        (@[ @"location.latitude", @"location.longitude" ]));
+  XCTAssertTrue([self.contents containsString:@"<fetchIndexElement property=\"location.latitude\" type=\"RTree\""]);
+#else
+  XCTAssertNotNil(place.lastError);
+  XCTAssertEqual(self.place.indexes.count, 0u);
+#endif
+}
+
 - (void)testRenamingACompositeRenamesWhatIsMadeFromItAndIsUndone
 {
   [self openCompositeModel];

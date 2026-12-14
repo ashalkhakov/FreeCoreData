@@ -536,6 +536,17 @@ static const char **postgresParameterValues(NSArray *parameters){
    return YES;
 }
 
+/* A point's R-tree index is a GiST index of the point, which finds the
+   points in a box. */
+-(NSString *)spatialIndexOfColumns:(NSArray *)columns {
+   return [NSString stringWithFormat:@"USING gist (point(%@, %@))",[columns objectAtIndex:0],[columns objectAtIndex:1]];
+}
+
+-(NSString *)spatialConditionOfColumns:(NSArray *)columns low:(const double *)low high:(const double *)high {
+   return [NSString stringWithFormat:@"point(%@, %@) <@ box(point(%.17g, %.17g), point(%.17g, %.17g))",
+                                     [columns objectAtIndex:0],[columns objectAtIndex:1],low[0],low[1],high[0],high[1]];
+}
+
 -(BOOL)introspectedColumnIsGenerated:(NSString *)flag {
    return [flag isEqualToString:@"ALWAYS"];
 }

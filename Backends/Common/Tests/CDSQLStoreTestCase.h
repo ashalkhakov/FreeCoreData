@@ -59,6 +59,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (BOOL)_answersFetchRequestInDatabase:(NSFetchRequest *)request;
 @end
 
+/* The condition a point's spatial index adds to a fetch's (CDSQLStore),
+   and the dialect's word on such indexes. */
+@interface NSObject (CDSQLStoreSpatialIndexes)
+- (NSString *)_spatialConditionForPredicate:(NSPredicate *)predicate entity:(NSEntityDescription *)entity;
+- (NSString *)spatialIndexOfColumns:(NSArray *)columns;
+@end
+
 /* Where a store keeps the values it keeps outside its rows: FreeCoreData's,
    declared here when building against Apple's. */
 #if !__has_include(<CoreData/CDExternalDataStore.h>)

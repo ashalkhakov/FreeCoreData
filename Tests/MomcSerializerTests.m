@@ -646,6 +646,58 @@ static NSString *const kCompositeModelXML =
     XCTAssertTrue([serialized containsString:@"<composite name=\"Location\">"], @"%@", serialized);
 }
 
+/* kCompositeModelXML with Place's indexes. */
+static NSString *compositeModelIndexedBy(NSString *elements)
+{
+    return [kCompositeModelXML stringByReplacingOccurrencesOfString:@"  </entity>\n"
+        withString:[NSString stringWithFormat:@"    <fetchIndex name=\"byPoint\">\n%@    </fetchIndex>\n  </entity>\n", elements]];
+}
+
+/* As Apple's Core Data, which refuses a composite in an index. */
+- (void)testACompositeIsNoIndexElement
+{
+    NSError *error = nil;
+
+    XCTAssertNil([CDModelCompiler compileModelContentsXML:compositeModelIndexedBy(@"      <fetchIndexElement property=\"location\" type=\"Binary\" order=\"ascending\"/>\n")
+                                                    error:&error]);
+    XCTAssertTrue([[error localizedDescription] containsString:@"a composite attribute cannot be an index element"], @"%@", error);
+}
+
+/* FreeCoreData's own: an element of a composite, by its key path - a
+   Double in an R-tree too.  The momc of macOS refuses it, there being no
+   such element in Apple's Core Data. */
+- (void)testAnElementOfACompositeIsIndexedByItsKeyPath
+{
+    NSString *xml = compositeModelIndexedBy(
+        @"      <fetchIndexElement property=\"location.latitude\" type=\"RTree\"/>\n"
+        @"      <fetchIndexElement property=\"location.longitude\" type=\"RTree\"/>\n");
+    NSError *error = nil;
+    NSManagedObjectModel *model = [CDModelCompiler compileModelContentsXML:xml error:&error];
+
+#if GNUSTEP
+    XCTAssertNotNil(model, @"%@", error);
+    NSFetchIndexDescription *index = [[[[model entitiesByName] objectForKey:@"Place"] indexes] firstObject];
+    XCTAssertEqualObjects([[index elements] valueForKey:@"propertyName"],
+                          ([NSArray arrayWithObjects:@"location.latitude", @"location.longitude", nil]));
+    XCTAssertEqual([[[index elements] firstObject] collationType], NSFetchIndexElementTypeRTree);
+
+    NSString *serialized = [CDModelSerializer contentsXMLForModel:model error:&error];
+    XCTAssertTrue([serialized containsString:@"<fetchIndexElement property=\"location.longitude\" type=\"RTree\""], @"%@", serialized);
+    XCTAssertEqualObjects([CDModelSerializer contentsXMLForModel:[CDModelCompiler compileModelContentsXML:serialized error:&error] error:&error],
+                          serialized);
+
+    XCTAssertNil([CDModelCompiler compileModelContentsXML:compositeModelIndexedBy(@"      <fetchIndexElement property=\"location.source.label\" type=\"RTree\"/>\n")
+                                                    error:&error]);
+    XCTAssertTrue([[error localizedDescription] containsString:@"rtree indexes can only be created for numbers"], @"%@", error);
+    XCTAssertNil([CDModelCompiler compileModelContentsXML:compositeModelIndexedBy(@"      <fetchIndexElement property=\"location.nowhere\" type=\"Binary\"/>\n")
+                                                    error:&error]);
+    XCTAssertTrue([[error localizedDescription] containsString:@"names no element"], @"%@", error);
+#else
+    XCTAssertNil(model);
+    XCTAssertTrue([[error localizedDescription] containsString:@"only FreeCoreData"], @"%@", error);
+#endif
+}
+
 - (void)testACompositeHoldingItselfIsRefused
 {
     NSString *xml = @"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
