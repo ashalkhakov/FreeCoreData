@@ -1486,6 +1486,16 @@ static id CDRelationshipValueByID(NSRelationshipDescription *relationship,id val
    if(result==[NSNull null])
     result=nil;
 
+   /* A to-many with nothing in it is empty, not nil, as on Apple: an
+      object just made has no value for it yet, and reading one is no
+      change. */
+   if(result==nil){
+    NSRelationshipDescription *relationship=[[[self entity] relationshipsByName] objectForKey:key];
+
+    if([relationship isToMany])
+     result=[relationship isOrdered]?(id)[NSArray array]:(id)[NSSet set];
+   }
+
    return result;
 }
 
