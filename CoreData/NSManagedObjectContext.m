@@ -975,6 +975,15 @@ static id CDAggregateValue(NSString *function,NSString *keyPath,NSArray *snapsho
    if([[request propertiesToGroupBy] count]>0)
     return YES;
 
+   /* A sort by an expression description's name - "the nearest first",
+      by the distance a row carries - is a name on a row, not a key on any
+      object, so it too is taken once the rows exist. */
+   for(NSSortDescriptor *descriptor in [request sortDescriptors])
+    for(id property in [request propertiesToFetch])
+     if([property isKindOfClass:[NSExpressionDescription class]] &&
+        [[(NSExpressionDescription *)property name] isEqualToString:[descriptor key]])
+      return YES;
+
    for(id property in [request propertiesToFetch])
     if([property isKindOfClass:[NSExpressionDescription class]]){
      NSExpression *expression=[(NSExpressionDescription *)property expression];
@@ -1613,10 +1622,14 @@ static id CDAggregateValue(NSString *function,NSString *keyPath,NSArray *snapsho
         key. */
      if(reshapes && [[fetchRequest sortDescriptors] count]>0 && [rows count]>0){
       NSDictionary *first=[rows objectAtIndex:0];
+      NSMutableSet *names=[NSMutableSet set];
       BOOL          sortable=YES;
 
+      /* A column a row leaves out is nil there, which sorts as nil. */
+      for(id property in [fetchRequest propertiesToFetch])
+       [names addObject:[property isKindOfClass:[NSString class]]?property:[(NSPropertyDescription *)property name]];
       for(NSSortDescriptor *descriptor in [fetchRequest sortDescriptors])
-       if([first objectForKey:[descriptor key]]==nil)
+       if([first objectForKey:[descriptor key]]==nil && ![names containsObject:[descriptor key]])
         sortable=NO;
 
       if(sortable)

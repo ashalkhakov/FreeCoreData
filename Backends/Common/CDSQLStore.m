@@ -40,6 +40,93 @@ enum { CDSQLStoreMetadataVersion=1 };
 enum { CDSQLStoreMaxInListLiterals=100000 };
 
 /* ------------------------------------------------------------------ */
+#pragma mark - Distances
+/* ------------------------------------------------------------------ */
+
+/* The distance of a point from another (the framework's CDDistance.h, which
+   these stores do not link: Apple's Core Data has none of it):
+
+       FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63)
+
+   metres by the haversine formula on a sphere of radius 6 371 008.8 m,
+   written out in SQL with the functions PostgreSQL, MySQL and MariaDB all
+   have.  The server's sine may differ from this process's in the last
+   bit, so a row right at a limit may fall either side of it. */
+static NSString * const CDSQLDistanceFunctionName=@"cd_distanceToLatitude:longitude:";
+static const double     CDSQLEarthRadius=6371008.8;
+
+static BOOL isDistanceExpression(NSExpression *expression){
+   return [expression expressionType]==NSFunctionExpressionType && [[expression function] isEqualToString:CDSQLDistanceFunctionName];
+}
+
+/* A number as SQL writes it, exactly; nil for one SQL has no literal for. */
+static NSString *sqlDoubleLiteral(double value){
+   if(!isfinite(value))
+    return nil;
+   return [NSString stringWithFormat:@"%.17g",value];
+}
+
+static NSString *distanceSQL(NSString *latitudeColumn,NSString *longitudeColumn,double latitude,double longitude){
+   NSString *pointLatitude=sqlDoubleLiteral(latitude),*pointLongitude=sqlDoubleLiteral(longitude);
+
+   /* NULL without a point: PostgreSQL's LEAST would pass over a NULL. */
+   return [NSString stringWithFormat:@"(CASE WHEN %@ IS NULL OR %@ IS NULL THEN NULL"
+                                     @" ELSE 2 * %@ * ASIN(SQRT(LEAST(1, POWER(SIN((RADIANS(%@) - RADIANS(%@)) / 2), 2)"
+                                     @" + COS(RADIANS(%@)) * COS(RADIANS(%@)) * POWER(SIN((RADIANS(%@) - RADIANS(%@)) / 2), 2)))) END)",
+                                     latitudeColumn,longitudeColumn,
+                                     sqlDoubleLiteral(CDSQLEarthRadius),latitudeColumn,pointLatitude,
+                                     pointLatitude,latitudeColumn,longitudeColumn,pointLongitude];
+}
+
+/* The bounding box of the circle of radius metres around a point, as a
+   condition on its columns: rows outside it are farther, so it may be
+   added to a comparison that keeps only nearer ones, and an index over the
+   columns serves it.  Slightly larger than the circle, so that rounding
+   never leaves a row out; without longitudes where the circle reaches a
+   pole or the 180th meridian, and nil where it covers the Earth. */
+static NSString *distanceBoundingBox(NSString *latitudeColumn,NSString *longitudeColumn,double latitude,double longitude,double radius){
+   double angle=radius/CDSQLEarthRadius;
+
+   if(!isfinite(angle) || angle<0 || angle>=M_PI/2 || !isfinite(latitude) || !isfinite(longitude))
+    return nil;
+
+   double    degrees=180.0/M_PI;
+   double    margin=1e-9;
+   double    latitudeSpan=angle*degrees*(1+margin)+margin;
+   double    minimumLatitude=latitude-latitudeSpan,maximumLatitude=latitude+latitudeSpan;
+   NSString *box=[NSString stringWithFormat:@"%@ BETWEEN %@ AND %@",latitudeColumn,sqlDoubleLiteral(minimumLatitude),sqlDoubleLiteral(maximumLatitude)];
+
+   if(minimumLatitude<=-90 || maximumLatitude>=90)
+    return box;
+
+   double ratio=sin(angle)/cos(latitude/degrees);
+
+   if(!(ratio<1))
+    return box;
+
+   double longitudeSpan=asin(ratio)*degrees*(1+margin)+margin;
+
+   if(longitude-longitudeSpan<-180 || longitude+longitudeSpan>180)
+    return box;
+
+   return [NSString stringWithFormat:@"%@ AND %@ BETWEEN %@ AND %@",box,longitudeColumn,
+                                     sqlDoubleLiteral(longitude-longitudeSpan),sqlDoubleLiteral(longitude+longitudeSpan)];
+}
+
+static NSAttributeDescription *distanceAttribute(void){
+   static NSAttributeDescription *attribute=nil;
+
+   @synchronized([NSAttributeDescription class]){
+    if(attribute==nil){
+     attribute=[[NSAttributeDescription alloc] init];
+     [attribute setName:@"distance"];
+     [attribute setAttributeType:NSDoubleAttributeType];
+    }
+   }
+   return attribute;
+}
+
+/* ------------------------------------------------------------------ */
 #pragma mark - Naming helpers (the SQLite store's schema names)
 /* ------------------------------------------------------------------ */
 
@@ -3205,6 +3292,93 @@ static NSString * const CDSQLOuterAlias=@"t0";
    return (*keyPath!=nil);
 }
 
+/* The SQL of a distance expression over a point of the fetched entity's
+   own rows - a composite with latitude and longitude elements - from the
+   constant point of its arguments; the point's columns and the constant
+   point into the rest.  nil when it does not translate. */
+-(NSString *)_distanceSQLOf:(NSExpression *)expression entity:(NSEntityDescription *)entity
+                   latitude:(NSString **)latitudeColumn longitude:(NSString **)longitudeColumn point:(double *)point {
+   NSExpression *operand=[expression operand];
+   NSArray      *arguments=[expression arguments];
+
+   if([operand expressionType]!=NSKeyPathExpressionType || [arguments count]!=2 ||
+      !isCompositeAttribute([propertiesForEntityChain(entity) objectForKey:[operand keyPath]]))
+    return nil;
+
+   NSDictionary *columnProperties=columnPropertiesForEntityChain(entity);
+   NSString     *columns[2];
+   NSUInteger    i;
+
+   for(i=0;i<2;i++){
+    NSExpression *argument=[arguments objectAtIndex:i];
+    id            value=([argument expressionType]==NSConstantValueExpressionType)?resolvedConstantValue([argument constantValue]):nil;
+
+    if(![value isKindOfClass:[NSNumber class]] || sqlDoubleLiteral([value doubleValue])==nil)
+     return nil;
+    point[i]=[value doubleValue];
+
+    NSString               *key=[[operand keyPath] stringByAppendingString:(i==0)?@".latitude":@".longitude"];
+    NSAttributeDescription *element=[columnProperties objectForKey:key];
+
+    if(![element isKindOfClass:[NSAttributeDescription class]] ||
+       ([element attributeType]!=NSDoubleAttributeType && [element attributeType]!=NSFloatAttributeType))
+     return nil;
+    columns[i]=[NSString stringWithFormat:@"%@.%@",CDSQLOuterAlias,quoted(columnOf(entity,key))];
+   }
+
+   if(latitudeColumn!=NULL)
+    *latitudeColumn=columns[0];
+   if(longitudeColumn!=NULL)
+    *longitudeColumn=columns[1];
+   return distanceSQL(columns[0],columns[1],point[0],point[1]);
+}
+
+/* A comparison of a distance, as a Double attribute's would be - nil, the
+   distance of a point without one, compares as nil does - and, where it
+   keeps only nearer rows, within the circle's bounding box. */
+-(NSString *)_translateDistanceOf:(NSExpression *)lhs operator:(NSPredicateOperatorType)operator rhs:(NSExpression *)rhs entity:(NSEntityDescription *)entity bindings:(NSMutableArray *)bindings {
+   NSString *latitudeColumn=nil,*longitudeColumn=nil;
+   double    point[2];
+   NSString *distance=[self _distanceSQLOf:lhs entity:entity latitude:&latitudeColumn longitude:&longitudeColumn point:point];
+   BOOL      rhsIsCollection=(operator==NSInPredicateOperatorType || operator==NSBetweenPredicateOperatorType);
+
+   if(distance==nil || (!rhsIsCollection && [rhs expressionType]!=NSConstantValueExpressionType))
+    return nil;
+
+   id constant=rhsIsCollection?nil:resolvedConstantValue([rhs constantValue]);
+
+   if(constant==[NSNull null])
+    constant=nil;
+   if([constant isKindOfClass:[NSExpression class]])
+    return nil;
+
+   NSString *clause=[self _clauseForColumn:distance attribute:distanceAttribute() operator:operator caseInsensitive:NO
+                                  constant:constant rhsExpression:rhs bindings:bindings];
+
+   if(clause==nil)
+    return nil;
+   /* Apple's nil distance differs from every number. */
+   if(operator==NSNotEqualToPredicateOperatorType && constant!=nil)
+    clause=[NSString stringWithFormat:@"(%@ IS NULL OR %@)",distance,clause];
+
+   id radius=nil;
+
+   if(operator==NSLessThanPredicateOperatorType || operator==NSLessThanOrEqualToPredicateOperatorType)
+    radius=constant;
+   else if(operator==NSBetweenPredicateOperatorType && [rhs expressionType]==NSConstantValueExpressionType){
+    id bounds=resolvedConstantValue([rhs constantValue]);
+
+    if([bounds isKindOfClass:[NSArray class]] && [bounds count]==2)
+     radius=[bounds objectAtIndex:1];
+    if([radius isKindOfClass:[NSExpression class]])
+     radius=resolvedConstantValue([(NSExpression *)radius constantValue]);
+   }
+
+   NSString *box=[radius isKindOfClass:[NSNumber class]]?distanceBoundingBox(latitudeColumn,longitudeColumn,point[0],point[1],[radius doubleValue]):nil;
+
+   return (box!=nil)?[NSString stringWithFormat:@"(%@ AND %@)",box,clause]:clause;
+}
+
 -(NSString *)_translateComparisonPredicate:(NSComparisonPredicate *)comparison entity:(NSEntityDescription *)entity bindings:(NSMutableArray *)bindings {
    NSComparisonPredicateModifier modifier=[comparison comparisonPredicateModifier];
 
@@ -3254,7 +3428,8 @@ static NSString * const CDSQLOuterAlias=@"t0";
 
    /* Normalize to <keypath> <operator> <constant>, flipping the operator
       when the predicate was written the other way around. */
-   if([lhs expressionType]==NSConstantValueExpressionType && [rhs expressionType]==NSKeyPathExpressionType){
+   if([lhs expressionType]==NSConstantValueExpressionType &&
+      ([rhs expressionType]==NSKeyPathExpressionType || isDistanceExpression(rhs))){
     NSExpression *swap=lhs; lhs=rhs; rhs=swap;
 
     switch(operator){
@@ -3374,6 +3549,9 @@ static NSString * const CDSQLOuterAlias=@"t0";
     /* The list holds primary keys this store handed out, not user text. */
     return [NSString stringWithFormat:@"%@.\"Z_PK\" %@ (%@)",CDSQLOuterAlias,negated?@"NOT IN":@"IN",[keys componentsJoinedByString:@", "]];
    }
+
+   if(isDistanceExpression(lhs))
+    return (modifier==NSDirectPredicateModifier && !caseInsensitive)?[self _translateDistanceOf:lhs operator:operator rhs:rhs entity:entity bindings:bindings]:nil;
 
    if([lhs expressionType]!=NSKeyPathExpressionType)
     return nil;
@@ -4098,7 +4276,18 @@ static NSString * const CDSQLOuterAlias=@"t0";
     NSString *name=nil;
     NSString *expression=nil;
 
-    if([fetchProperty isKindOfClass:[NSExpressionDescription class]]){
+    if([fetchProperty isKindOfClass:[NSExpressionDescription class]] && isDistanceExpression([(NSExpressionDescription *)fetchProperty expression])){
+     /* A distance, one per row - which the request may sort by. */
+     double point[2];
+
+     name=[(NSExpressionDescription *)fetchProperty name];
+     expression=[self _distanceSQLOf:[(NSExpressionDescription *)fetchProperty expression] entity:entity latitude:NULL longitude:NULL point:point];
+     if(expression!=nil && name!=nil && resultTypesByName!=nil)
+      [resultTypesByName setObject:[NSNumber numberWithUnsignedInteger:NSDoubleAttributeType] forKey:name];
+     if(expression!=nil)
+      [plainNames addObject:name];
+    }
+    else if([fetchProperty isKindOfClass:[NSExpressionDescription class]]){
      name=[(NSExpressionDescription *)fetchProperty name];
      expression=[self _aggregateSQLForExpressionDescription:fetchProperty entity:entity query:query joins:joinState];
 
@@ -4287,7 +4476,8 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
       not, and the older object-built path still answers those. */
    for(id fetchProperty in [request propertiesToFetch])
     if([fetchProperty isKindOfClass:[NSExpressionDescription class]] &&
-       [[(NSExpressionDescription *)fetchProperty expression] expressionType]==NSFunctionExpressionType)
+       [[(NSExpressionDescription *)fetchProperty expression] expressionType]==NSFunctionExpressionType &&
+       !isDistanceExpression([(NSExpressionDescription *)fetchProperty expression]))
      return YES;
 
    return NO;
@@ -4360,6 +4550,12 @@ static BOOL requestReshapesRows(NSFetchRequest *request){
     if(residual!=nil)
      return NO;
    }
+
+   /* A dictionary request may sort by what it selects - the nearest
+      first, by a distance it fetches - which is its own query's to say. */
+   if([request resultType]==NSDictionaryResultType && [[request propertiesToFetch] count]>0 &&
+      [self _canShapeDictionaryRequest:request])
+    return YES;
 
    if([request resultType]!=NSCountResultType && [[request sortDescriptors] count]>0 &&
       [self _translateSortDescriptors:[request sortDescriptors] entity:entity joins:[NSMutableArray array] joinedBy:[NSMutableDictionary dictionary]]==nil)

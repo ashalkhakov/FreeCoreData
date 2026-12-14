@@ -5295,3 +5295,85 @@ static NSDictionary *CDSQLLocation(double latitude, double longitude)
     [reader setPersistentStoreCoordinator:after];
     XCTAssertEqualObjects([[[self fetchAllOf:@"Place" named:@"old" inContext:reader] firstObject] valueForKey:@"location"], CDSQLLocation(1, 2));
 }
+
+/* -- distances (CDDistance.h) ------------------------------------------ */
+
+- (void)fillFarPlacesInContext:(NSManagedObjectContext *)context
+{
+    [self insertPlaceNamed:@"east" location:CDSQLLocation(0, 179.9) inContext:context];
+    [self insertPlaceNamed:@"west" location:CDSQLLocation(0, -179.9) inContext:context];
+    [self insertPlaceNamed:@"pole-a" location:CDSQLLocation(89.9, 0) inContext:context];
+    [self insertPlaceNamed:@"pole-b" location:CDSQLLocation(89.9, 180) inContext:context];
+    NSError *error = nil;
+    XCTAssertTrue([context save:&error], @"%@", error);
+}
+
+/* A comparison of a distance is asked in the database - the formula, and
+   the bounding box of the circle - and agrees with memory, across the
+   180th meridian and at the pole too, where the box has no longitudes. */
+- (void)testDistancePredicatesAreAskedInTheDatabase
+{
+    if (![self databaseAvailable] || NSClassFromString(@"NSCompositeAttributeDescription") == Nil) return;
+    [self useCompositeModel];
+    [self fillPlacesInContext:self.context];
+    [self fillFarPlacesInContext:self.context];
+    NSManagedObjectContext *reader = [self newContext];
+    NSString *from = @"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63)";
+    NSString *(^with)(NSString *) = ^(NSString *rest) { return [from stringByAppendingString:rest]; };
+
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:with(@" < 100000") sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"geneva", @"lausanne" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:with(@" BETWEEN {100000, 200000}") sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"zurich" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:[@"100000 >= " stringByAppendingString:from] sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"geneva", @"lausanne" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:with(@" == nil") sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"nowhere" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:with(@" != 51768") sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"east", @"geneva", @"lausanne", @"nowhere", @"pole-a", @"pole-b", @"west", @"zurich" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 0, 179.9) < 50000"
+                               sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"east", @"west" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 89.9, 0) < 50000"
+                               sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"pole-a", @"pole-b" ]));
+}
+
+/* The nearest first, so many of them: a dictionary request that fetches
+   the distance and sorts by it, in one statement. */
+- (void)testTheNearestComeFirstInOneStatement
+{
+    if (![self databaseAvailable] || NSClassFromString(@"NSCompositeAttributeDescription") == Nil) return;
+    [self useCompositeModel];
+    [self fillPlacesInContext:self.context];
+    [self fillFarPlacesInContext:self.context];
+
+    NSExpressionDescription *distance = [[NSExpressionDescription alloc] init];
+    [distance setName:@"distance"];
+    [distance setExpression:CDDistanceExpression(@"location", 46.52, 6.63)];
+    [distance setExpressionResultType:NSDoubleAttributeType];
+
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Place"];
+    [fetch setResultType:NSDictionaryResultType];
+    [fetch setPropertiesToFetch:@[ @"name", distance ]];
+    [fetch setPredicate:[NSPredicate predicateWithFormat:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63) < 5000000"]];
+    [fetch setSortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"distance" ascending:YES] ]];
+    [fetch setFetchLimit:2];
+
+    NSManagedObjectContext *reader = [self newContext];
+    id store = [[[reader persistentStoreCoordinator] persistentStores] firstObject];
+    XCTAssertTrue([store _answersFetchRequestInDatabase:fetch]);
+
+    NSError *error = nil;
+    NSArray *rows = [reader executeFetchRequest:fetch error:&error];
+    XCTAssertEqualObjects([rows valueForKey:@"name"], (@[ @"lausanne", @"geneva" ]), @"%@", error);
+    XCTAssertEqualWithAccuracy([[[rows lastObject] objectForKey:@"distance"] doubleValue], 51768.60918093736, 1e-3);
+
+    [fetch setPredicate:nil];
+    [fetch setSortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"distance" ascending:NO] ]];
+    [fetch setFetchLimit:1];
+    rows = [reader executeFetchRequest:fetch error:&error];
+    XCTAssertEqual([rows count], (NSUInteger)1, @"%@", error);
+    NSArray *farthest = @[ @"east", @"west" ];
+    XCTAssertTrue([farthest containsObject:[[rows firstObject] objectForKey:@"name"]], @"%@", rows);
+}

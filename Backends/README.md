@@ -194,6 +194,20 @@ Adding a composite to a model adds its columns when the store is migrated.
 The class is looked up by name, so the stores still load on a system whose
 Core Data has none.
 
+### Distances
+
+The distance from a point to a composite with `latitude` and `longitude`
+elements, `FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63)`
+(`CDDistanceExpression` in `CoreData/CDDistance.h`), is written as the
+haversine formula in SQL, in metres on a sphere of 6 371 008.8 m. In a
+predicate (`<`, `<=` and `BETWEEN` add the circle's bounding box on the two
+columns, which an index over them serves), and as an expression description
+in a dictionary request's `propertiesToFetch`, which the request can sort by
+and limit, so "the ten nearest" is one statement. A point without a latitude
+or longitude has a nil distance, which compares as nil does in memory. The
+distance is asked in SQL for a composite of the fetched entity itself; one
+reached through a relationship is evaluated in memory.
+
 ## Asking whether the database answers a fetch
 
 A fetch whose predicate does not translate still answers, from memory,

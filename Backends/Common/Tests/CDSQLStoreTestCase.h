@@ -32,6 +32,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <XCTest/XCTest.h>
 #import <CoreData/CoreData.h>
+/* The distance function (#147): the framework's own on GNUstep; on macOS,
+   whose Core Data has none, compiled into the tests from its source. */
+#if GNUSTEP
+#import <CoreData/CDDistance.h>
+#else
+#import "../../../CoreData/CDDistance.h"
+#endif
 
 /* Declared so the tests can ask, at runtime, whether they are running
    against a CoreData a store can implement history against.  This is

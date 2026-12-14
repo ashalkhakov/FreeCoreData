@@ -18,6 +18,7 @@
 		CE9446BA30371F9600D23BA1 /* NSTransformableAttributeTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9446B930371F9600D23BA1 /* NSTransformableAttributeTests.m */; };
 		CE9446BC30373B5C00D23BA1 /* NSDerivedAttributeTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9446BB30373B5C00D23BA1 /* NSDerivedAttributeTests.m */; };
 		CE94C0A1303A000000C0FFEE /* NSCompositeAttributeTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE94C0A2303A000000C0FFEE /* NSCompositeAttributeTests.m */; };
+		CE94C0A3303A000000C0FFEE /* CDDistance.m in Sources */ = {isa = PBXBuildFile; fileRef = CE94C0A4303A000000C0FFEE /* CDDistance.m */; };
 		CE9446BE30390AAA00D23BA1 /* NSCountAndExistingObjectTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9446BD30390AAA00D23BA1 /* NSCountAndExistingObjectTests.m */; };
 		CE9446C0303A0BBB00D23BA1 /* NSPendingChangesFetchTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9446BF303A0BBB00D23BA1 /* NSPendingChangesFetchTests.m */; };
 		CE9446C2303B0C0000D23BA1 /* MomcCompiledModelTests.m in Sources */ = {isa = PBXBuildFile; fileRef = CE9446C1303B0C0000D23BA1 /* MomcCompiledModelTests.m */; };
@@ -75,6 +76,7 @@
 		CE9446B930371F9600D23BA1 /* NSTransformableAttributeTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSTransformableAttributeTests.m; path = Tests/NSTransformableAttributeTests.m; sourceTree = "<group>"; };
 		CE9446BB30373B5C00D23BA1 /* NSDerivedAttributeTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSDerivedAttributeTests.m; path = Tests/NSDerivedAttributeTests.m; sourceTree = "<group>"; };
 		CE94C0A2303A000000C0FFEE /* NSCompositeAttributeTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSCompositeAttributeTests.m; path = Tests/NSCompositeAttributeTests.m; sourceTree = "<group>"; };
+		CE94C0A4303A000000C0FFEE /* CDDistance.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = CDDistance.m; path = CoreData/CDDistance.m; sourceTree = "<group>"; };
 		CE9446BD30390AAA00D23BA1 /* NSCountAndExistingObjectTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSCountAndExistingObjectTests.m; path = Tests/NSCountAndExistingObjectTests.m; sourceTree = "<group>"; };
 		CE9446BF303A0BBB00D23BA1 /* NSPendingChangesFetchTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NSPendingChangesFetchTests.m; path = Tests/NSPendingChangesFetchTests.m; sourceTree = "<group>"; };
 		CE9446C1303B0C0000D23BA1 /* MomcCompiledModelTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MomcCompiledModelTests.m; path = Tests/MomcCompiledModelTests.m; sourceTree = "<group>"; };
@@ -159,6 +161,7 @@
 				CEFAB81C3062B58E00CDADDD /* NSManagedObjectContextConcurrencyTests.m */,
 				CE9446BB30373B5C00D23BA1 /* NSDerivedAttributeTests.m */,
 				CE94C0A2303A000000C0FFEE /* NSCompositeAttributeTests.m */,
+				CE94C0A4303A000000C0FFEE /* CDDistance.m */,
 				CE9446BD30390AAA00D23BA1 /* NSCountAndExistingObjectTests.m */,
 				CE9400000000000000AD0002 /* NSManagedObjectPredicateTests.m */,
 				CE9446BF303A0BBB00D23BA1 /* NSPendingChangesFetchTests.m */,
@@ -309,6 +312,7 @@
 				CEFAB8253062DA0B00CDADDD /* NSBatchRequestTests.m in Sources */,
 				CE9446BC30373B5C00D23BA1 /* NSDerivedAttributeTests.m in Sources */,
 				CE94C0A1303A000000C0FFEE /* NSCompositeAttributeTests.m in Sources */,
+				CE94C0A3303A000000C0FFEE /* CDDistance.m in Sources */,
 				CE9446BE30390AAA00D23BA1 /* NSCountAndExistingObjectTests.m in Sources */,
 				CE9400000000000000AD0001 /* NSManagedObjectPredicateTests.m in Sources */,
 				CE9446C0303A0BBB00D23BA1 /* NSPendingChangesFetchTests.m in Sources */,
