@@ -5010,3 +5010,288 @@ static NSUUID *CDSQLUUID(NSString *string)
     XCTAssertNotNil(back, @"%@", error);
     XCTAssertEqualObjects([self bagValuesInCoordinator:back], before);
 }
+
+/* -- composite attributes ---------------------------------------------- */
+
+/* Composite attributes (NSCompositeAttributeDescription, macOS 14 and
+   later, so made by name): Place(name, location{latitude, longitude,
+   altitude}); Trip(name, start{latitude, longitude}, end{latitude,
+   longitude, meta{label, when}}); Visit(name, place -> Place).  Each
+   element is a column, named as Apple's SQLite store names it. */
+static NSAttributeDescription *CDSQLElement(NSString *name, NSAttributeType type)
+{
+    NSAttributeDescription *attribute = [[NSAttributeDescription alloc] init];
+    [attribute setName:name];
+    [attribute setAttributeType:type];
+    [attribute setOptional:YES];
+    return attribute;
+}
+
+static NSAttributeDescription *CDSQLComposite(NSString *name, NSArray *elements)
+{
+    NSAttributeDescription *composite = [[NSClassFromString(@"NSCompositeAttributeDescription") alloc] init];
+    [composite setName:name];
+    [composite setOptional:YES];
+    [(id)composite setValue:elements forKey:@"elements"];
+    return composite;
+}
+
+static NSManagedObjectModel *CDSQLCompositeModel(BOOL withLocation)
+{
+    NSEntityDescription *place = [[NSEntityDescription alloc] init];
+    [place setName:@"Place"];
+    [place setManagedObjectClassName:@"NSManagedObject"];
+    NSMutableArray *placeProperties = [NSMutableArray arrayWithObject:CDSQLElement(@"name", NSStringAttributeType)];
+    if (withLocation)
+        [placeProperties addObject:CDSQLComposite(@"location", @[ CDSQLElement(@"latitude", NSDoubleAttributeType),
+                                                                  CDSQLElement(@"longitude", NSDoubleAttributeType),
+                                                                  CDSQLElement(@"altitude", NSDoubleAttributeType) ])];
+
+    NSEntityDescription *trip = [[NSEntityDescription alloc] init];
+    [trip setName:@"Trip"];
+    [trip setManagedObjectClassName:@"NSManagedObject"];
+    [trip setProperties:@[ CDSQLElement(@"name", NSStringAttributeType),
+                           CDSQLComposite(@"start", @[ CDSQLElement(@"latitude", NSDoubleAttributeType),
+                                                       CDSQLElement(@"longitude", NSDoubleAttributeType) ]),
+                           CDSQLComposite(@"end", @[ CDSQLElement(@"latitude", NSDoubleAttributeType),
+                                                     CDSQLElement(@"longitude", NSDoubleAttributeType),
+                                                     CDSQLComposite(@"meta", @[ CDSQLElement(@"label", NSStringAttributeType),
+                                                                                CDSQLElement(@"when", NSDateAttributeType) ]) ]) ]];
+
+    NSEntityDescription *visit = [[NSEntityDescription alloc] init];
+    [visit setName:@"Visit"];
+    [visit setManagedObjectClassName:@"NSManagedObject"];
+    NSRelationshipDescription *visitPlace = [[NSRelationshipDescription alloc] init];
+    NSRelationshipDescription *visits = [[NSRelationshipDescription alloc] init];
+    [visitPlace setName:@"place"];
+    [visitPlace setDestinationEntity:place];
+    [visitPlace setMaxCount:1];
+    [visitPlace setOptional:YES];
+    [visitPlace setDeleteRule:NSNullifyDeleteRule];
+    [visits setName:@"visits"];
+    [visits setDestinationEntity:visit];
+    [visits setMaxCount:0];
+    [visits setOptional:YES];
+    [visits setDeleteRule:NSNullifyDeleteRule];
+    [visitPlace setInverseRelationship:visits];
+    [visits setInverseRelationship:visitPlace];
+    [visit setProperties:@[ CDSQLElement(@"name", NSStringAttributeType), visitPlace ]];
+    [placeProperties addObject:visits];
+    [place setProperties:placeProperties];
+
+    NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+    [model setEntities:@[ place, trip, visit ]];
+    return model;
+}
+
+static NSDictionary *CDSQLLocation(double latitude, double longitude)
+{
+    return @{ @"latitude" : @(latitude), @"longitude" : @(longitude) };
+}
+
+/* The store's schema made again for the composite model. */
+- (void)useCompositeModel
+{
+    self.context = nil;
+    NSError *error = nil;
+    XCTAssertTrue([[self storeClass] destroyStoreAtURL:self.storeURL options:self.storeOptions error:&error], @"%@", error);
+    self.model = CDSQLCompositeModel(YES);
+    self.context = [self newContext];
+}
+
+- (NSManagedObject *)insertPlaceNamed:(NSString *)name location:(NSDictionary *)location inContext:(NSManagedObjectContext *)context
+{
+    NSManagedObject *place = [NSEntityDescription insertNewObjectForEntityForName:@"Place" inManagedObjectContext:context];
+    [place setValue:name forKey:@"name"];
+    [place setValue:location forKey:@"location"];
+    NSManagedObject *visit = [NSEntityDescription insertNewObjectForEntityForName:@"Visit" inManagedObjectContext:context];
+    [visit setValue:[@"visit of " stringByAppendingString:name] forKey:@"name"];
+    [visit setValue:place forKey:@"place"];
+    return place;
+}
+
+- (void)fillPlacesInContext:(NSManagedObjectContext *)context
+{
+    [self insertPlaceNamed:@"lausanne" location:@{ @"latitude" : @46.52, @"longitude" : @6.63, @"altitude" : @495 } inContext:context];
+    [self insertPlaceNamed:@"geneva" location:CDSQLLocation(46.2, 6.14) inContext:context];
+    [self insertPlaceNamed:@"zurich" location:CDSQLLocation(47.37, 8.54) inContext:context];
+    [self insertPlaceNamed:@"nowhere" location:nil inContext:context];
+    NSError *error = nil;
+    XCTAssertTrue([context save:&error], @"%@", error);
+}
+
+- (NSArray *)namesOf:(NSString *)entityName matching:(NSString *)format sortedBy:(NSArray *)sortDescriptors
+               limit:(NSUInteger)limit inDatabase:(BOOL)inDatabase inContext:(NSManagedObjectContext *)context
+{
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:entityName];
+    if (format != nil)
+        [fetch setPredicate:[NSPredicate predicateWithFormat:format]];
+    [fetch setSortDescriptors:sortDescriptors];
+    [fetch setFetchLimit:limit];
+
+    NSError *error = nil;
+    NSArray *found = [context executeFetchRequest:fetch error:&error];
+    XCTAssertNotNil(found, @"%@: %@", format, error);
+
+    id store = [[[context persistentStoreCoordinator] persistentStores] firstObject];
+    XCTAssertEqual([store _answersFetchRequestInDatabase:fetch], inDatabase, @"%@ %@", format, sortDescriptors);
+
+    if (sortDescriptors == nil) {
+        /* What the predicate holds for in memory, among all the rows. */
+        NSArray *all = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:entityName] error:NULL];
+        XCTAssertEqualObjects(CDSQLNamesOf(found), CDSQLNamesOf([all filteredArrayUsingPredicate:[fetch predicate]]), @"%@", format);
+        return CDSQLNamesOf(found);
+    }
+    return [found valueForKey:@"name"];
+}
+
+- (void)testCompositeAttributesRoundTrip
+{
+    if (![self databaseAvailable] || NSClassFromString(@"NSCompositeAttributeDescription") == Nil) return;
+    [self useCompositeModel];
+    NSDate *when = [NSDate dateWithTimeIntervalSinceReferenceDate:1000.5];
+
+    [self insertPlaceNamed:@"full" location:@{ @"latitude" : @46.5, @"longitude" : @6.6, @"altitude" : @372 } inContext:self.context];
+    [self insertPlaceNamed:@"partial" location:CDSQLLocation(1, 2) inContext:self.context];
+    [self insertPlaceNamed:@"none" location:nil inContext:self.context];
+    [self insertPlaceNamed:@"empty" location:@{} inContext:self.context];
+    NSManagedObject *trip = [NSEntityDescription insertNewObjectForEntityForName:@"Trip" inManagedObjectContext:self.context];
+    [trip setValue:@"trip" forKey:@"name"];
+    [trip setValue:@{ @"latitude" : @1 } forKey:@"start"];
+    [trip setValue:@{ @"latitude" : @2, @"meta" : @{ @"label" : @"x", @"when" : when } } forKey:@"end"];
+    XCTAssertTrue([self save]);
+
+    NSManagedObjectContext *reader = [self newContext];
+    NSMutableDictionary *locations = [NSMutableDictionary dictionary];
+    for (NSManagedObject *place in [reader executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Place"] error:NULL])
+        locations[[place valueForKey:@"name"]] = [place valueForKey:@"location"] ?: [NSNull null];
+
+    XCTAssertEqualObjects(locations[@"full"], (@{ @"latitude" : @46.5, @"longitude" : @6.6, @"altitude" : @372 }));
+    XCTAssertEqualObjects(locations[@"partial"], CDSQLLocation(1, 2));
+    XCTAssertEqualObjects(locations[@"none"], [NSNull null]);
+    XCTAssertEqualObjects(locations[@"empty"], [NSNull null]);
+
+    NSManagedObject *readTrip = [[reader executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Trip"] error:NULL] firstObject];
+    XCTAssertEqualObjects([readTrip valueForKey:@"start"], @{ @"latitude" : @1 });
+    XCTAssertEqualObjects([readTrip valueForKey:@"end"], (@{ @"latitude" : @2, @"meta" : @{ @"label" : @"x", @"when" : when } }));
+
+    /* Changed whole, and taken away. */
+    NSManagedObject *full = [[self fetchAllOf:@"Place" named:@"full" inContext:self.context] firstObject];
+    [full setValue:@{ @"altitude" : @3 } forKey:@"location"];
+    XCTAssertTrue([self save]);
+    reader = [self newContext];
+    XCTAssertEqualObjects([[[self fetchAllOf:@"Place" named:@"full" inContext:reader] firstObject] valueForKey:@"location"], @{ @"altitude" : @3 });
+    [full setValue:nil forKey:@"location"];
+    XCTAssertTrue([self save]);
+    reader = [self newContext];
+    XCTAssertNil([[[self fetchAllOf:@"Place" named:@"full" inContext:reader] firstObject] valueForKey:@"location"]);
+}
+
+- (NSArray *)fetchAllOf:(NSString *)entityName named:(NSString *)name inContext:(NSManagedObjectContext *)context
+{
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:entityName];
+    [fetch setPredicate:[NSPredicate predicateWithFormat:@"name == %@", name]];
+    return [context executeFetchRequest:fetch error:NULL];
+}
+
+/* Each element a column, named as Apple's SQLite store names it; the
+   composite none of its own. */
+- (void)testEachCompositeElementHasAColumn
+{
+    if (![self databaseAvailable] || NSClassFromString(@"NSCompositeAttributeDescription") == Nil) return;
+    [self useCompositeModel];
+    [self fillPlacesInContext:self.context];
+
+    id<CDSQLStoreCatalogue> store = (id)[[[self.context persistentStoreCoordinator] persistentStores] firstObject];
+    NSError *error = nil;
+    id<CDSQLCatalogueRows> rows = [store execute:@"SELECT \"ZLATITUDE\", \"ZLONGITUDE\", \"ZALTITUDE\" FROM \"ZPLACE\" WHERE \"ZNAME\" = $1"
+                                      parameters:@[ @"lausanne" ] error:&error];
+    XCTAssertNotNil(rows, @"%@", error);
+    XCTAssertEqual([rows rowCount], (NSUInteger)1);
+    XCTAssertEqualWithAccuracy([[rows stringAtRow:0 column:0] doubleValue], 46.52, 1e-12);
+    XCTAssertEqualWithAccuracy([[rows stringAtRow:0 column:2] doubleValue], 495, 1e-12);
+    XCTAssertNil([store execute:@"SELECT \"ZLOCATION\" FROM \"ZPLACE\"" parameters:nil error:NULL]);
+
+    /* end before start: its elements take the plain names. */
+    error = nil;
+    XCTAssertNotNil([store execute:@"SELECT \"ZLATITUDE\", \"ZLONGITUDE\", \"ZLABEL\", \"ZWHEN\", \"ZLATITUDE1\", \"ZLONGITUDE1\" FROM \"ZTRIP\""
+                        parameters:nil error:&error], @"%@", error);
+}
+
+/* A predicate over elements is asked in the database, through to-ones too,
+   and agrees with memory; a composite compared whole is left to memory. */
+- (void)testPredicatesOverCompositeElementsAreAskedInTheDatabase
+{
+    if (![self databaseAvailable] || NSClassFromString(@"NSCompositeAttributeDescription") == Nil) return;
+    [self useCompositeModel];
+    [self fillPlacesInContext:self.context];
+    NSManagedObjectContext *reader = [self newContext];
+
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.latitude > 46.3" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"lausanne", @"zurich" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.latitude BETWEEN {46, 46.6} AND location.longitude < 7" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"geneva", @"lausanne" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.altitude == nil" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"geneva", @"nowhere", @"zurich" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.altitude != nil" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"lausanne" ]));
+    XCTAssertEqualObjects([self namesOf:@"Visit" matching:@"place.location.longitude > 6.5" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"visit of lausanne", @"visit of zurich" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location == nil" sortedBy:nil limit:0 inDatabase:NO inContext:reader],
+                          (@[ @"nowhere" ]));
+
+    NSManagedObject *trip = [NSEntityDescription insertNewObjectForEntityForName:@"Trip" inManagedObjectContext:self.context];
+    [trip setValue:@"t" forKey:@"name"];
+    [trip setValue:@{ @"meta" : @{ @"label" : @"x" } } forKey:@"end"];
+    XCTAssertTrue([self save]);
+    reader = [self newContext];
+    XCTAssertEqualObjects([self namesOf:@"Trip" matching:@"end.meta.label == 'x'" sortedBy:nil limit:0 inDatabase:YES inContext:reader], (@[ @"t" ]));
+}
+
+- (void)testFetchesSortByACompositeElement
+{
+    if (![self databaseAvailable] || NSClassFromString(@"NSCompositeAttributeDescription") == Nil) return;
+    [self useCompositeModel];
+    [self fillPlacesInContext:self.context];
+    NSManagedObjectContext *reader = [self newContext];
+
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.latitude != nil"
+                               sortedBy:@[ [NSSortDescriptor sortDescriptorWithKey:@"location.latitude" ascending:NO] ]
+                                  limit:2 inDatabase:YES inContext:reader],
+                          (@[ @"zurich", @"lausanne" ]));
+    XCTAssertEqualObjects([self namesOf:@"Visit" matching:@"place.location.latitude != nil"
+                               sortedBy:@[ [NSSortDescriptor sortDescriptorWithKey:@"place.location.longitude" ascending:YES] ]
+                                  limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"visit of geneva", @"visit of lausanne", @"visit of zurich" ]));
+}
+
+/* A composite added to a model the store was made for is columns added
+   to its table. */
+- (void)testAddingACompositeAddsItsColumns
+{
+    if (![self databaseAvailable] || NSClassFromString(@"NSCompositeAttributeDescription") == Nil) return;
+    self.context = nil;
+    NSError *error = nil;
+    XCTAssertTrue([[self storeClass] destroyStoreAtURL:self.storeURL options:self.storeOptions error:&error], @"%@", error);
+
+    NSManagedObjectContext *before = [[NSManagedObjectContext alloc] init];
+    [before setPersistentStoreCoordinator:[self coordinatorForArrayModel:CDSQLCompositeModel(NO) migrating:NO error:&error]];
+    XCTAssertNotNil([before persistentStoreCoordinator], @"%@", error);
+    NSManagedObject *place = [NSEntityDescription insertNewObjectForEntityForName:@"Place" inManagedObjectContext:before];
+    [place setValue:@"old" forKey:@"name"];
+    XCTAssertTrue([before save:&error], @"%@", error);
+    before = nil;
+
+    NSPersistentStoreCoordinator *after = [self coordinatorForArrayModel:CDSQLCompositeModel(YES) migrating:YES error:&error];
+    XCTAssertNotNil(after, @"%@", error);
+    NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+    [context setPersistentStoreCoordinator:after];
+    NSManagedObject *old = [[self fetchAllOf:@"Place" named:@"old" inContext:context] firstObject];
+    XCTAssertNil([old valueForKey:@"location"]);
+    [old setValue:CDSQLLocation(1, 2) forKey:@"location"];
+    XCTAssertTrue([context save:&error], @"%@", error);
+
+    NSManagedObjectContext *reader = [[NSManagedObjectContext alloc] init];
+    [reader setPersistentStoreCoordinator:after];
+    XCTAssertEqualObjects([[[self fetchAllOf:@"Place" named:@"old" inContext:reader] firstObject] valueForKey:@"location"], CDSQLLocation(1, 2));
+}
