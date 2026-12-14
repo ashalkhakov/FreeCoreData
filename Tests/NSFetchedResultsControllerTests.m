@@ -357,6 +357,87 @@ static NSIndexPath *IndexPathForRowInSection(NSUInteger row, NSUInteger section)
         IndexPathForRowInSection(0, 1));
 }
 
+/* The changes told of in one event, each as "type name section.row ->
+   section.row", sorted: Apple tells of several in no set order. */
+- (NSArray *)toldChanges
+{
+    static NSString *types[] = { @"?", @"insert", @"delete", @"move", @"update" };
+    NSMutableArray *told = [NSMutableArray array];
+
+    for (NSDictionary *change in self.recorder.objectChanges) {
+        NSIndexPath *from = [change objectForKey:@"indexPath"];
+        NSIndexPath *to = [change objectForKey:@"newIndexPath"];
+
+        [told addObject:[NSString stringWithFormat:@"%@ %@ %@ -> %@",
+            types[[[change objectForKey:@"type"] unsignedIntegerValue]],
+            [[change objectForKey:@"object"] valueForKey:@"name"],
+            from ? [NSString stringWithFormat:@"%lu.%lu", (unsigned long)[from indexAtPosition:0], (unsigned long)[from indexAtPosition:1]] : @"nil",
+            to ? [NSString stringWithFormat:@"%lu.%lu", (unsigned long)[to indexAtPosition:0], (unsigned long)[to indexAtPosition:1]] : @"nil"]];
+    }
+    [self.recorder.objectChanges removeAllObjects];
+    return [told sortedArrayUsingSelector:@selector(compare:)];
+}
+
+- (NSManagedObject *)employeeNamed:(NSString *)name in:(NSFetchedResultsController *)controller
+{
+    for (NSManagedObject *employee in [controller fetchedObjects])
+        if ([[employee valueForKey:@"name"] isEqual:name])
+            return employee;
+    return nil;
+}
+
+/* As Apple's: the objects that changed are told of, and no other - not
+   the ones an insertion, a deletion or another's move shifted.  One that
+   changed has moved if its place among those that did not is another,
+   and is updated otherwise, told with its index paths before and after. */
+- (void)testOnlyTheChangedObjectsAreToldOf
+{
+    for (NSString *name in @[ @"a", @"b", @"c", @"d" ])
+        [self insertEmployeeNamed:name team:@"T" salary:1];
+    NSFetchedResultsController *controller = [self controllerWithSections:NO predicate:nil];
+
+    [[self employeeNamed:@"a" in:controller] setValue:@"z" forKey:@"name"];
+    [self.ctx processPendingChanges];
+    XCTAssertEqualObjects([self toldChanges], (@[ @"move z 0.0 -> 0.3" ]));
+
+    [self.ctx deleteObject:[self employeeNamed:@"c" in:controller]];
+    [self.ctx processPendingChanges];
+    XCTAssertEqualObjects([self toldChanges], (@[ @"delete c 0.1 -> nil" ]));
+
+    [self insertEmployeeNamed:@"a2" team:@"T" salary:1];
+    [self.ctx processPendingChanges];
+    XCTAssertEqualObjects([self toldChanges], (@[ @"insert a2 nil -> 0.0" ]));
+
+    /* now a2 b d z */
+    [[self employeeNamed:@"b" in:controller] setValue:@"bb" forKey:@"name"];
+    [self.ctx processPendingChanges];
+    XCTAssertEqualObjects([self toldChanges], (@[ @"update bb 0.1 -> 0.1" ]),
+        @"its sort key changed, but not its place");
+
+    [self insertEmployeeNamed:@"0" team:@"T" salary:1];
+    [[self employeeNamed:@"d" in:controller] setValue:[NSNumber numberWithInt:2] forKey:@"salary"];
+    [self.ctx processPendingChanges];
+    XCTAssertEqualObjects([self toldChanges], (@[ @"insert 0 nil -> 0.0", @"update d 0.2 -> 0.3" ]));
+
+    /* now 0 a2 bb d z: one moves to the front as another is updated */
+    [[self employeeNamed:@"z" in:controller] setValue:@"00" forKey:@"name"];
+    [[self employeeNamed:@"bb" in:controller] setValue:[NSNumber numberWithInt:3] forKey:@"salary"];
+    [self.ctx processPendingChanges];
+    XCTAssertEqualObjects([self toldChanges], (@[ @"move 00 0.4 -> 0.1", @"update bb 0.2 -> 0.3" ]));
+
+    /* now 0 00 a2 bb d: two swap places */
+    [[self employeeNamed:@"00" in:controller] setValue:@"c" forKey:@"name"];
+    [[self employeeNamed:@"d" in:controller] setValue:@"01" forKey:@"name"];
+    [self.ctx processPendingChanges];
+    XCTAssertEqualObjects([self toldChanges], (@[ @"move 01 0.4 -> 0.1", @"move c 0.1 -> 0.4" ]));
+
+    /* now 0 01 a2 bb c: one passes another that changed, at the same row */
+    [[self employeeNamed:@"0" in:controller] setValue:@"zz" forKey:@"name"];
+    [[self employeeNamed:@"a2" in:controller] setValue:@"z" forKey:@"name"];
+    [self.ctx processPendingChanges];
+    XCTAssertEqualObjects([self toldChanges], (@[ @"move z 0.2 -> 0.3", @"move zz 0.0 -> 0.4" ]));
+}
+
 - (void)testObjectNoLongerMatchingThePredicateIsRemoved
 {
     NSManagedObject *alice = [self insertEmployeeNamed:@"Alice" team:@"Engineering" salary:10];
