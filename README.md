@@ -251,3 +251,9 @@ no arguments to choose, or name one directly.
 - When both AppKit and CoreData are imported on GNUstep, import AppKit first: GNUstep's AppKit
   duplicates the `NSAttributeType` constants in `NSPredicateEditorRowTemplate.h`, and the
   CoreData headers step aside when that header was already included.
+- Composite attributes (`NSCompositeAttributeDescription`, Apple's from macOS 14) are
+  kept as Apple keeps them: the value is a dictionary of the elements' values, and the
+  SQLite store gives each element a column of its own (`ZLATITUDE`), so
+  `location.latitude` works in a predicate and a sort descriptor, in SQL. `momc` reads
+  and writes Xcode's `<composite>` elements. Unlike Apple's, the XML and in-memory stores
+  keep them too. ModelBuilder keeps a model's composites but cannot edit them yet.

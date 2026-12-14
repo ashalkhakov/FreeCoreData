@@ -13,6 +13,7 @@ CoreData_OBJC_FILES = \
 	CoreData/NSEntityDescription.m \
 	CoreData/NSPropertyDescription.m \
 	CoreData/NSAttributeDescription.m \
+	CoreData/NSCompositeAttributeDescription.m \
 	CoreData/NSDerivedAttributeDescription.m \
 	CoreData/NSExpressionDescription.m \
 	CoreData/NSFetchIndexDescription.m \
@@ -65,6 +66,7 @@ CoreData_HEADER_FILES = \
 	CoreDataErrors.h \
 	CoreDataExports.h \
 	NSAttributeDescription.h \
+	NSCompositeAttributeDescription.h \
 	NSDerivedAttributeDescription.h \
 	NSExpressionDescription.h \
 	NSFetchIndexDescription.h \

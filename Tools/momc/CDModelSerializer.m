@@ -55,6 +55,7 @@ static NSString *attributeTypeName(NSAttributeType type,NSString *context){
     case NSTransformableAttributeType: return @"Transformable";
     case NSUUIDAttributeType:          return @"UUID";
     case NSURIAttributeType:           return @"URI";
+    case NSCompositeAttributeType:     return @"Composite";
     default:
      sfailf(@"%@: attribute type %d has no Xcode spelling",context,(int)type);
    }
@@ -168,7 +169,38 @@ static NSString *constraintMemberName(id member){
 
 /* --- serialization -------------------------------------------------- */
 
-static NSXMLElement *elementForAttribute(NSAttributeDescription *attribute,NSString *entityName){
+static NSXMLElement *elementForAttribute(NSAttributeDescription *attribute,NSString *entityName,NSMutableDictionary *composites);
+
+/* The <composite> elements of a model, by name, as its attributes are
+   written.  A composite keeps the name it was compiled from; one made in
+   code or read from a compiled model, which keep none, is named after its
+   attribute, capitalized ("location" is "Location"), and numbered where
+   two such would share a name. */
+static NSString *nameOfComposite(NSCompositeAttributeDescription *attribute,NSString *context,NSMutableDictionary *composites){
+   NSString *name=[CDModelCompiler compositeNameOfAttribute:attribute];
+
+   if(name!=nil && [composites objectForKey:name]!=nil)
+    return name;
+   if(name==nil){
+    NSString  *base=[[[attribute name] substringToIndex:1] uppercaseString];
+    NSUInteger suffix=1;
+
+    base=[base stringByAppendingString:[[attribute name] substringFromIndex:1]];
+    name=base;
+    while([composites objectForKey:name]!=nil)
+     name=[base stringByAppendingFormat:@"%lu",(unsigned long)suffix++];
+   }
+
+   NSXMLElement *element=[NSXMLElement elementWithName:@"composite"];
+
+   setAttr(element,@"name",name);
+   [composites setObject:element forKey:name];
+   for(NSAttributeDescription *member in [attribute elements])
+    [element addChild:elementForAttribute(member,name,composites)];
+   return name;
+}
+
+static NSXMLElement *elementForAttribute(NSAttributeDescription *attribute,NSString *entityName,NSMutableDictionary *composites){
    NSString     *context=[NSString stringWithFormat:@"%@.%@",entityName,[attribute name]];
    NSXMLElement *element=[NSXMLElement elementWithName:@"attribute"];
 
@@ -186,6 +218,8 @@ static NSXMLElement *elementForAttribute(NSAttributeDescription *attribute,NSStr
 
    setAttr(element,@"attributeType",
            attributeTypeName([attribute attributeType],context));
+   if([attribute isKindOfClass:[NSCompositeAttributeDescription class]])
+    setAttr(element,@"composite",nameOfComposite((NSCompositeAttributeDescription *)attribute,context,composites));
    if([attribute isTransient])
     setAttr(element,@"transient",@"YES");
    if([attribute preservesValueInHistoryOnDeletion])
@@ -286,7 +320,7 @@ static NSXMLElement *elementForRelationship(NSRelationshipDescription *relations
    return element;
 }
 
-static NSXMLElement *elementForEntity(NSEntityDescription *entity){
+static NSXMLElement *elementForEntity(NSEntityDescription *entity,NSMutableDictionary *composites){
    NSXMLElement *element=[NSXMLElement elementWithName:@"entity"];
 
    setAttr(element,@"name",[entity name]);
@@ -320,7 +354,7 @@ static NSXMLElement *elementForEntity(NSEntityDescription *entity){
    for(NSString *name in [[attributes allKeys] sortedArrayUsingSelector:@selector(compare:)]){
     if([ownProperties objectForKey:name]==nil)
      continue;
-    [element addChild:elementForAttribute([attributes objectForKey:name],[entity name])];
+    [element addChild:elementForAttribute([attributes objectForKey:name],[entity name],composites)];
    }
    for(NSString *name in [[relationships allKeys] sortedArrayUsingSelector:@selector(compare:)]){
     if([ownProperties objectForKey:name]==nil)
@@ -408,8 +442,13 @@ static NSString *serializeModel(NSManagedObjectModel *model,NSDictionary *entity
         return [[a name] compare:[b name]];
        }];
 
+   NSMutableDictionary *composites=[NSMutableDictionary dictionary];
+
    for(NSEntityDescription *entity in entities)
-    [root addChild:elementForEntity(entity)];
+    [root addChild:elementForEntity(entity,composites)];
+   /* After the entities, where Xcode writes them. */
+   for(NSString *name in [[composites allKeys] sortedArrayUsingSelector:@selector(compare:)])
+    [root addChild:[composites objectForKey:name]];
 
    for(NSString *configuration in [[model configurations]
            sortedArrayUsingSelector:@selector(compare:)]){

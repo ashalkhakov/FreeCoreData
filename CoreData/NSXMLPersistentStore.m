@@ -353,6 +353,15 @@ static NSString *storeUUIDOfElements(NSXMLElement *uuid,NSXMLElement *metadata){
       break;
      }
 
+     case NSCompositeAttributeType: {
+      /* A composite's dictionary, which Apple's XML store refuses to
+         keep, as a keyed archive. */
+      NSData *data=[[[NSData alloc] initWithBase64EncodedString:stringValue options:NSDataBase64DecodingIgnoreUnknownCharacters] autorelease];
+
+      objectValue=(data!=nil)?[NSKeyedUnarchiver unarchiveObjectWithData:data]:nil;
+      break;
+     }
+
     }
 
     if(objectValue!=nil)
@@ -555,6 +564,12 @@ static NSString *storeUUIDOfElements(NSXMLElement *uuid,NSXMLElement *metadata){
       type=@"transformable";
       if(value!=nil)
        stringValue=[[attributeDescription _dataFromTransformableValue:value] base64EncodedStringWithOptions:0];
+      break;
+
+     case NSCompositeAttributeType:
+      type=@"composite";
+      if(value!=nil)
+       stringValue=[[NSKeyedArchiver archivedDataWithRootObject:value] base64EncodedStringWithOptions:0];
       break;
 
     }

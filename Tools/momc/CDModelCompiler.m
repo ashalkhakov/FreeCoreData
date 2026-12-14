@@ -66,6 +66,7 @@ static NSAttributeType attributeTypeFromString(NSString *string,NSString *contex
      @"Transformable": @(NSTransformableAttributeType),
      @"UUID":       @(NSUUIDAttributeType),
      @"URI":        @(NSURIAttributeType),
+     @"Composite":  @(NSCompositeAttributeType),
     };
 
    NSNumber *type=[types objectForKey:string];
@@ -191,6 +192,155 @@ static NSDictionary *userInfoFromElement(NSXMLElement *element){
 
 /* --- model compilation ---------------------------------------------- */
 
+static NSArray *elementsOfComposite(NSString *name,NSMutableDictionary *composites,NSString *context);
+
+/* The attribute an <attribute> element describes: one of an entity's, or an
+   element of a composite, owner naming either for messages.  composites
+   holds the model's <composite> elements by name, and, as they are
+   compiled, their elements under "<name>.elements". */
+static NSAttributeDescription *compileAttribute(NSXMLElement *attributeElement,NSString *owner,NSMutableDictionary *composites){
+   NSString *attributeName=attr(attributeElement,@"name");
+   NSString *context=[NSString stringWithFormat:@"%@.%@",owner,attributeName];
+   NSString *typeString=attr(attributeElement,@"attributeType");
+
+   if(typeString==nil)
+    failf(@"%@: attribute without a type",context);
+
+   NSAttributeType type=attributeTypeFromString(typeString,context);
+   NSAttributeDescription *attribute;
+
+   if(type==NSCompositeAttributeType){
+    NSCompositeAttributeDescription *composite=[[NSCompositeAttributeDescription alloc] init];
+    NSString                        *compositeName=attr(attributeElement,@"composite");
+
+    if(compositeName==nil)
+     failf(@"%@: composite attribute without a composite",context);
+    [composite setElements:elementsOfComposite(compositeName,composites,context)];
+    [CDModelCompiler setAttribute:composite compositeName:compositeName];
+    attribute=composite;
+   }
+   else if(boolAttr(attributeElement,@"derived")){
+    NSDerivedAttributeDescription *derived=[[NSDerivedAttributeDescription alloc] init];
+    NSString *expressionString=attr(attributeElement,@"derivationExpression");
+
+    if(expressionString==nil)
+     failf(@"%@: derived attribute without a derivation expression",context);
+    [derived setDerivationExpression:
+        derivationExpressionFromString(expressionString,context)];
+    attribute=derived;
+   }
+   else
+    attribute=[[NSAttributeDescription alloc] init];
+
+   [attribute setName:attributeName];
+   [attribute setAttributeType:type];
+   [attribute setOptional:boolAttr(attributeElement,@"optional")];
+   if(boolAttr(attributeElement,@"transient"))
+    [attribute setTransient:YES];
+   /* "Preserve After Deletion", which Xcode's modeler writes and Apple's
+      momc reads under this name alone.  This compiler read
+      preserveValueOnDeletion for a while, a spelling of its own that
+      Apple's momc quietly ignores; models carrying it are re-saved
+      rather than read here, so the two toolchains make the same model
+      out of the same file. */
+   if(boolAttr(attributeElement,@"preserveAfterDeletion"))
+    [attribute setPreservesValueInHistoryOnDeletion:YES];
+   /* "Allows External Storage", which Xcode's modeler offers for Binary
+      Data. */
+   if(boolAttr(attributeElement,@"allowsExternalBinaryDataStorage"))
+    [attribute setAllowsExternalBinaryDataStorage:YES];
+   if(attr(attributeElement,@"versionHashModifier")!=nil)
+    [attribute setVersionHashModifier:attr(attributeElement,@"versionHashModifier")];
+   if(attr(attributeElement,@"valueTransformerName")!=nil)
+    [attribute setValueTransformerName:attr(attributeElement,@"valueTransformerName")];
+   if(attr(attributeElement,@"customClassName")!=nil)
+    [attribute setAttributeValueClassName:attr(attributeElement,@"customClassName")];
+
+   id defaultValue=defaultValueForAttribute(attributeElement,type,context);
+
+   if(defaultValue!=nil)
+    [attribute setDefaultValue:defaultValue];
+   if(userInfoFromElement(attributeElement)!=nil)
+    [attribute setUserInfo:userInfoFromElement(attributeElement)];
+   /* The renaming identifier (Xcode's Renaming ID): spelled elementID
+      on attributes and relationships too, as on entities - Apple's momc
+      reads nothing else. */
+   if(attr(attributeElement,@"elementID")!=nil)
+    [attribute setRenamingIdentifier:attr(attributeElement,@"elementID")];
+   [CDModelCompiler setAttribute:attribute
+             usesScalarValueType:boolAttr(attributeElement,@"usesScalarValueType")];
+
+   /* Validation: Xcode spells numeric and string-length bounds as
+      minValueString/maxValueString (lengths for strings), regexes as
+      regularExpressionString, and date bounds as min/maxDateTimeInterval. */
+   {
+    NSMutableDictionary *validation=[NSMutableDictionary dictionary];
+
+    switch(type){
+     case NSInteger16AttributeType:
+     case NSInteger32AttributeType:
+     case NSInteger64AttributeType:
+     case NSDecimalAttributeType:
+     case NSDoubleAttributeType:
+     case NSFloatAttributeType:
+      if(attr(attributeElement,@"minValueString")!=nil)
+       [validation setObject:attr(attributeElement,@"minValueString") forKey:@"min"];
+      if(attr(attributeElement,@"maxValueString")!=nil)
+       [validation setObject:attr(attributeElement,@"maxValueString") forKey:@"max"];
+      break;
+     case NSStringAttributeType:
+      if(attr(attributeElement,@"minValueString")!=nil)
+       [validation setObject:attr(attributeElement,@"minValueString") forKey:@"minLength"];
+      if(attr(attributeElement,@"maxValueString")!=nil)
+       [validation setObject:attr(attributeElement,@"maxValueString") forKey:@"maxLength"];
+      if(attr(attributeElement,@"regularExpressionString")!=nil)
+       [validation setObject:attr(attributeElement,@"regularExpressionString") forKey:@"regex"];
+      break;
+     case NSDateAttributeType:
+      if(attr(attributeElement,@"minDateTimeInterval")!=nil)
+       [validation setObject:[NSDate dateWithTimeIntervalSinceReferenceDate:
+           [attr(attributeElement,@"minDateTimeInterval") doubleValue]] forKey:@"minDate"];
+      if(attr(attributeElement,@"maxDateTimeInterval")!=nil)
+       [validation setObject:[NSDate dateWithTimeIntervalSinceReferenceDate:
+           [attr(attributeElement,@"maxDateTimeInterval") doubleValue]] forKey:@"maxDate"];
+      break;
+     default:
+      break;
+    }
+    if([validation count]>0)
+     [CDModelCompiler applyValidationInfo:validation toAttribute:attribute];
+   }
+
+   return attribute;
+}
+
+/* The elements of the model's composite name, compiled the first time they
+   are asked for.  A composite that holds itself, directly or not, is an
+   error, as with Apple's momc. */
+static NSArray *elementsOfComposite(NSString *name,NSMutableDictionary *composites,NSString *context){
+   NSString *key=[name stringByAppendingString:@".elements"];
+   id        elements=[composites objectForKey:key];
+
+   if([elements isKindOfClass:[NSArray class]])
+    return elements;
+   if(elements!=nil)
+    failf(@"%@: composite %@ contains itself",context,name);
+
+   NSXMLElement *compositeElement=[composites objectForKey:name];
+
+   if(compositeElement==nil)
+    failf(@"%@: no composite named %@",context,name);
+
+   NSMutableArray *list=[NSMutableArray array];
+
+   [composites setObject:[NSNull null] forKey:key];
+   for(NSXMLElement *element in [compositeElement elementsForName:@"attribute"])
+    [list addObject:compileAttribute(element,name,composites)];
+   [composites setObject:list forKey:key];
+   return list;
+}
+
+
 static NSManagedObjectModel *compileModelData(NSData *data,NSString *contentsPath){
    NSError       *xmlError=nil;
    NSXMLDocument *document=[[NSXMLDocument alloc] initWithData:data options:0 error:&xmlError];
@@ -206,6 +356,13 @@ static NSManagedObjectModel *compileModelData(NSData *data,NSString *contentsPat
    NSMutableDictionary *entitiesByName=[NSMutableDictionary dictionary];
    NSMutableDictionary *elementsByName=[NSMutableDictionary dictionary];
    NSMutableDictionary *subentityNames=[NSMutableDictionary dictionary]; /* parent -> names */
+   NSMutableDictionary *composites=[NSMutableDictionary dictionary];
+
+   for(NSXMLElement *compositeElement in [root elementsForName:@"composite"]){
+    if(attr(compositeElement,@"name")==nil)
+     failf(@"%@: <composite> without a name",contentsPath);
+    [composites setObject:compositeElement forKey:attr(compositeElement,@"name")];
+   }
 
    /* Pass 1: entities with attributes; relationships are created but
       wired in pass 2 when every entity exists. */
@@ -253,109 +410,7 @@ static NSManagedObjectModel *compileModelData(NSData *data,NSString *contentsPat
     NSMutableArray      *properties=[NSMutableArray array];
 
     for(NSXMLElement *attributeElement in [entityElement elementsForName:@"attribute"]){
-     NSString *attributeName=attr(attributeElement,@"name");
-     NSString *context=[NSString stringWithFormat:@"%@.%@",entityName,attributeName];
-     NSString *typeString=attr(attributeElement,@"attributeType");
-
-     if(typeString==nil)
-      failf(@"%@: attribute without a type",context);
-
-     NSAttributeType type=attributeTypeFromString(typeString,context);
-     NSAttributeDescription *attribute;
-
-     if(boolAttr(attributeElement,@"derived")){
-      NSDerivedAttributeDescription *derived=[[NSDerivedAttributeDescription alloc] init];
-      NSString *expressionString=attr(attributeElement,@"derivationExpression");
-
-      if(expressionString==nil)
-       failf(@"%@: derived attribute without a derivation expression",context);
-      [derived setDerivationExpression:
-          derivationExpressionFromString(expressionString,context)];
-      attribute=derived;
-     }
-     else
-      attribute=[[NSAttributeDescription alloc] init];
-
-     [attribute setName:attributeName];
-     [attribute setAttributeType:type];
-     [attribute setOptional:boolAttr(attributeElement,@"optional")];
-     if(boolAttr(attributeElement,@"transient"))
-      [attribute setTransient:YES];
-     /* "Preserve After Deletion", which Xcode's modeler writes and Apple's
-        momc reads under this name alone.  This compiler read
-        preserveValueOnDeletion for a while, a spelling of its own that
-        Apple's momc quietly ignores; models carrying it are re-saved
-        rather than read here, so the two toolchains make the same model
-        out of the same file. */
-     if(boolAttr(attributeElement,@"preserveAfterDeletion"))
-      [attribute setPreservesValueInHistoryOnDeletion:YES];
-     /* "Allows External Storage", which Xcode's modeler offers for Binary
-        Data. */
-     if(boolAttr(attributeElement,@"allowsExternalBinaryDataStorage"))
-      [attribute setAllowsExternalBinaryDataStorage:YES];
-     if(attr(attributeElement,@"versionHashModifier")!=nil)
-      [attribute setVersionHashModifier:attr(attributeElement,@"versionHashModifier")];
-     if(attr(attributeElement,@"valueTransformerName")!=nil)
-      [attribute setValueTransformerName:attr(attributeElement,@"valueTransformerName")];
-     if(attr(attributeElement,@"customClassName")!=nil)
-      [attribute setAttributeValueClassName:attr(attributeElement,@"customClassName")];
-
-     id defaultValue=defaultValueForAttribute(attributeElement,type,context);
-
-     if(defaultValue!=nil)
-      [attribute setDefaultValue:defaultValue];
-     if(userInfoFromElement(attributeElement)!=nil)
-      [attribute setUserInfo:userInfoFromElement(attributeElement)];
-     /* The renaming identifier (Xcode's Renaming ID): spelled elementID
-        on attributes and relationships too, as on entities - Apple's momc
-        reads nothing else. */
-     if(attr(attributeElement,@"elementID")!=nil)
-      [attribute setRenamingIdentifier:attr(attributeElement,@"elementID")];
-     [CDModelCompiler setAttribute:attribute
-               usesScalarValueType:boolAttr(attributeElement,@"usesScalarValueType")];
-
-     /* Validation: Xcode spells numeric and string-length bounds as
-        minValueString/maxValueString (lengths for strings), regexes as
-        regularExpressionString, and date bounds as min/maxDateTimeInterval. */
-     {
-      NSMutableDictionary *validation=[NSMutableDictionary dictionary];
-
-      switch(type){
-       case NSInteger16AttributeType:
-       case NSInteger32AttributeType:
-       case NSInteger64AttributeType:
-       case NSDecimalAttributeType:
-       case NSDoubleAttributeType:
-       case NSFloatAttributeType:
-        if(attr(attributeElement,@"minValueString")!=nil)
-         [validation setObject:attr(attributeElement,@"minValueString") forKey:@"min"];
-        if(attr(attributeElement,@"maxValueString")!=nil)
-         [validation setObject:attr(attributeElement,@"maxValueString") forKey:@"max"];
-        break;
-       case NSStringAttributeType:
-        if(attr(attributeElement,@"minValueString")!=nil)
-         [validation setObject:attr(attributeElement,@"minValueString") forKey:@"minLength"];
-        if(attr(attributeElement,@"maxValueString")!=nil)
-         [validation setObject:attr(attributeElement,@"maxValueString") forKey:@"maxLength"];
-        if(attr(attributeElement,@"regularExpressionString")!=nil)
-         [validation setObject:attr(attributeElement,@"regularExpressionString") forKey:@"regex"];
-        break;
-       case NSDateAttributeType:
-        if(attr(attributeElement,@"minDateTimeInterval")!=nil)
-         [validation setObject:[NSDate dateWithTimeIntervalSinceReferenceDate:
-             [attr(attributeElement,@"minDateTimeInterval") doubleValue]] forKey:@"minDate"];
-        if(attr(attributeElement,@"maxDateTimeInterval")!=nil)
-         [validation setObject:[NSDate dateWithTimeIntervalSinceReferenceDate:
-             [attr(attributeElement,@"maxDateTimeInterval") doubleValue]] forKey:@"maxDate"];
-        break;
-       default:
-        break;
-      }
-      if([validation count]>0)
-       [CDModelCompiler applyValidationInfo:validation toAttribute:attribute];
-     }
-
-     [properties addObject:attribute];
+     [properties addObject:compileAttribute(attributeElement,entityName,composites)];
     }
 
     for(NSXMLElement *relationshipElement in [entityElement elementsForName:@"relationship"]){
@@ -953,6 +1008,18 @@ static char CDUsesScalarValueTypeKey;
  usesScalarValueType:(BOOL)flag {
    objc_setAssociatedObject(attribute,&CDUsesScalarValueTypeKey,
        flag?@YES:nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static char CDCompositeNameKey;
+
++ (NSString *)compositeNameOfAttribute:(NSAttributeDescription *)attribute {
+   return objc_getAssociatedObject(attribute,&CDCompositeNameKey);
+}
+
++ (void)setAttribute:(NSAttributeDescription *)attribute
+       compositeName:(NSString *)name {
+   objc_setAssociatedObject(attribute,&CDCompositeNameKey,
+       [name copy],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static char CDCodeGenerationTypeKey;

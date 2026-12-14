@@ -39,14 +39,16 @@ enum {
     NSUUIDAttributeType = 1100,
     NSURIAttributeType = 1200,
     NSTransformableAttributeType = 1800,
-    NSObjectIDAttributeType = 2000
+    NSObjectIDAttributeType = 2000,
+    NSCompositeAttributeType = 2100
 };
 #else
-/* AppKit's copy of the enum predates the UUID and URI attribute types;
-   supply the two enumerators it lacks. */
+/* AppKit's copy of the enum predates the UUID, URI and composite attribute types;
+   supply the enumerators it lacks. */
 enum {
     NSUUIDAttributeType = 1100,
-    NSURIAttributeType = 1200
+    NSURIAttributeType = 1200,
+    NSCompositeAttributeType = 2100
 };
 #endif
 

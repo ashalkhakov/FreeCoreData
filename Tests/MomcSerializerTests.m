@@ -567,4 +567,99 @@ static NSString *const kIndexedModelXML = @""
     XCTAssertTrue([[error localizedDescription] containsString:@"beneath itself"], @"%@", error);
 }
 
+/* Composite attributes as Xcode writes them: an attribute of type
+   Composite naming a <composite> of the model, whose attributes are its
+   elements, a composite among them.  They compile to
+   NSCompositeAttributeDescription and serialize back under their names. */
+static NSString *const kCompositeModelXML =
+    @"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+    @"<model type=\"com.apple.IDECoreDataModeler.DataModel\" documentVersion=\"1.0\">\n"
+    @"  <entity name=\"Place\" representedClassName=\"NSManagedObject\">\n"
+    @"    <attribute name=\"name\" optional=\"YES\" attributeType=\"String\"/>\n"
+    @"    <attribute name=\"location\" optional=\"YES\" attributeType=\"Composite\" composite=\"Location\"/>\n"
+    @"  </entity>\n"
+    @"  <composite name=\"Location\">\n"
+    @"    <attribute name=\"latitude\" optional=\"YES\" attributeType=\"Double\" defaultValueString=\"0.0\" usesScalarValueType=\"YES\"/>\n"
+    @"    <attribute name=\"longitude\" optional=\"YES\" attributeType=\"Double\" defaultValueString=\"0.0\" usesScalarValueType=\"YES\"/>\n"
+    @"    <attribute name=\"source\" optional=\"YES\" attributeType=\"Composite\" composite=\"Source\"/>\n"
+    @"  </composite>\n"
+    @"  <composite name=\"Source\">\n"
+    @"    <attribute name=\"label\" optional=\"YES\" attributeType=\"String\"/>\n"
+    @"  </composite>\n"
+    @"</model>\n";
+
+- (void)assertCompositeModel:(NSManagedObjectModel *)model
+{
+    NSCompositeAttributeDescription *location =
+        [[[[model entitiesByName] objectForKey:@"Place"] attributesByName] objectForKey:@"location"];
+
+    XCTAssertTrue([location isKindOfClass:[NSCompositeAttributeDescription class]], @"%@", location);
+    XCTAssertEqual([location attributeType], (NSAttributeType)NSCompositeAttributeType);
+    XCTAssertEqualObjects([[location elements] valueForKey:@"name"],
+                          ([NSArray arrayWithObjects:@"latitude", @"longitude", @"source", nil]));
+    XCTAssertEqual([[[location elements] objectAtIndex:0] attributeType], (NSAttributeType)NSDoubleAttributeType);
+    XCTAssertEqualObjects([[[location elements] objectAtIndex:0] defaultValue], [NSNumber numberWithDouble:0]);
+
+    NSCompositeAttributeDescription *source = [[location elements] lastObject];
+    XCTAssertTrue([source isKindOfClass:[NSCompositeAttributeDescription class]]);
+    XCTAssertEqualObjects([[source elements] valueForKey:@"name"], [NSArray arrayWithObject:@"label"]);
+}
+
+- (void)testCompositeAttributesCompileAndRoundTrip
+{
+    NSError *error = nil;
+    NSManagedObjectModel *model = [CDModelCompiler compileModelContentsXML:kCompositeModelXML error:&error];
+    XCTAssertNotNil(model, @"%@", error);
+    [self assertCompositeModel:model];
+
+    NSString *serialized = [CDModelSerializer contentsXMLForModel:model error:&error];
+    XCTAssertNotNil(serialized, @"%@", error);
+    XCTAssertTrue([serialized containsString:@"composite=\"Location\""], @"%@", serialized);
+    XCTAssertTrue([serialized containsString:@"<composite name=\"Source\">"], @"%@", serialized);
+
+    NSManagedObjectModel *reparsed = [CDModelCompiler compileModelContentsXML:serialized error:&error];
+    XCTAssertNotNil(reparsed, @"%@", error);
+    [self assertCompositeModel:reparsed];
+    XCTAssertEqualObjects([reparsed entityVersionHashesByName], [model entityVersionHashesByName]);
+    XCTAssertEqualObjects([CDModelSerializer contentsXMLForModel:reparsed error:&error], serialized);
+}
+
+/* A composite made in code has no name of its own: it is named after its
+   attribute. */
+- (void)testACompositeMadeInCodeIsNamedAfterItsAttribute
+{
+    NSAttributeDescription *latitude = [[NSAttributeDescription alloc] init];
+    [latitude setName:@"latitude"];
+    [latitude setAttributeType:NSDoubleAttributeType];
+    NSCompositeAttributeDescription *location = [[NSCompositeAttributeDescription alloc] init];
+    [location setName:@"location"];
+    [location setElements:[NSArray arrayWithObject:latitude]];
+    NSEntityDescription *place = [[NSEntityDescription alloc] init];
+    [place setName:@"Place"];
+    [place setProperties:[NSArray arrayWithObject:location]];
+    NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+    [model setEntities:[NSArray arrayWithObject:place]];
+
+    NSError *error = nil;
+    NSString *serialized = [CDModelSerializer contentsXMLForModel:model error:&error];
+    XCTAssertTrue([serialized containsString:@"composite=\"Location\""], @"%@ %@", serialized, error);
+    XCTAssertTrue([serialized containsString:@"<composite name=\"Location\">"], @"%@", serialized);
+}
+
+- (void)testACompositeHoldingItselfIsRefused
+{
+    NSString *xml = @"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        @"<model type=\"com.apple.IDECoreDataModeler.DataModel\" documentVersion=\"1.0\">\n"
+        @"  <entity name=\"A\" representedClassName=\"NSManagedObject\">\n"
+        @"    <attribute name=\"c\" optional=\"YES\" attributeType=\"Composite\" composite=\"C\"/>\n"
+        @"  </entity>\n"
+        @"  <composite name=\"C\">\n"
+        @"    <attribute name=\"again\" optional=\"YES\" attributeType=\"Composite\" composite=\"C\"/>\n"
+        @"  </composite>\n"
+        @"</model>\n";
+    NSError *error = nil;
+    XCTAssertNil([CDModelCompiler compileModelContentsXML:xml error:&error]);
+    XCTAssertTrue([[error localizedDescription] containsString:@"contains itself"], @"%@", error);
+}
+
 @end
