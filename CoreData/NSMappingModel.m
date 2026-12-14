@@ -17,6 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSAttributeDescription.h>
+#import <CoreData/NSCompositeAttributeDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
 
 @implementation NSMappingModel
@@ -59,6 +60,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 
    return nil;
+}
+
+/* The key paths of a composite's elements that are no composites, depth
+   first: "location.latitude", "location.meta.label". */
+static void collectLeafKeyPaths(NSCompositeAttributeDescription *composite,NSString *prefix,NSMutableArray *keyPaths){
+   for(NSAttributeDescription *element in [composite elements]){
+    NSString *keyPath=[NSString stringWithFormat:@"%@.%@",prefix,[element name]];
+
+    if([element isKindOfClass:[NSCompositeAttributeDescription class]])
+     collectLeafKeyPaths((NSCompositeAttributeDescription *)element,keyPath,keyPaths);
+    else
+     [keyPaths addObject:keyPath];
+   }
+}
+
+/* Whether keyPath, from the composite's own name, names an element of it
+   that is no composite. */
+static BOOL compositeHasLeaf(NSCompositeAttributeDescription *composite,NSString *keyPath){
+   NSMutableArray *leaves=[NSMutableArray array];
+
+   collectLeafKeyPaths(composite,[composite name],leaves);
+   return [leaves containsObject:keyPath];
 }
 
 +(NSMappingModel *)inferredMappingModelForSourceModel:(NSManagedObjectModel *)sourceModel destinationModel:(NSManagedObjectModel *)destinationModel error:(NSError **)error {
@@ -136,6 +159,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        return nil;
       }
       NSExpression *read=[NSExpression expressionWithFormat:@"FUNCTION($source, 'valueForKey:', %@)",sourcePropertyName];
+
+      /* A composite is mapped as Apple's are, an element at a time by its
+         key path ("location.latitude"), each read from the source's
+         composite of that name where it has that element, and nothing
+         when it has none - nor when one side is a composite and the
+         other is not, which moves no value.  NSEntityMigrationPolicy
+         puts the elements together again. */
+      BOOL sourceIsComposite=[sourceProperty isKindOfClass:[NSCompositeAttributeDescription class]];
+
+      if([property isKindOfClass:[NSCompositeAttributeDescription class]]){
+       NSMutableArray *leaves=[NSMutableArray array];
+
+       collectLeafKeyPaths((NSCompositeAttributeDescription *)property,propertyName,leaves);
+       for(NSString *keyPath in leaves){
+        NSPropertyMapping *propertyMapping=[[[NSPropertyMapping alloc] init] autorelease];
+        NSString          *sourceKeyPath=[sourcePropertyName stringByAppendingString:[keyPath substringFromIndex:[propertyName length]]];
+
+        [propertyMapping setName:keyPath];
+        if(sourceIsComposite && compositeHasLeaf((NSCompositeAttributeDescription *)sourceProperty,sourceKeyPath))
+         [propertyMapping setValueExpression:[NSExpression expressionWithFormat:@"FUNCTION($source, 'valueForKey:', %@)",sourceKeyPath]];
+        [attributeMappings addObject:propertyMapping];
+       }
+       continue;
+      }
+      if(sourceIsComposite && [property isKindOfClass:[NSAttributeDescription class]]){
+       NSPropertyMapping *propertyMapping=[[[NSPropertyMapping alloc] init] autorelease];
+
+       [propertyMapping setName:propertyName];
+       [attributeMappings addObject:propertyMapping];
+       continue;
+      }
 
       if([property isKindOfClass:[NSAttributeDescription class]]){
        NSPropertyMapping *propertyMapping=[[[NSPropertyMapping alloc] init] autorelease];

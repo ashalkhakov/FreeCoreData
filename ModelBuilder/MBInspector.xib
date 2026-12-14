@@ -918,6 +918,7 @@
                                                                                         </buttonCell>
                                                                                         <connections>
                                                                                             <binding destination="mb-ec-attribute" name="value" keyPath="content.transient" id="mb-bd-014" />
+                                                                                            <binding destination="mb-ec-attribute" name="hidden" keyPath="content.compositeElement" id="mb-bd-090" />
                                                                                         </connections>
                                                                                     </button>
                                                                                     <button verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="kvE-SX-tbi">
@@ -930,6 +931,7 @@
                                                                                         <connections>
                                                                                             <action selector="derivedToggled:" target="-2" id="AtJ-XH-OBV" />
                                                                                             <binding destination="mb-ec-attribute" name="toolTip" keyPath="content.derivationToolTip" id="mb-bd-018" />
+                                                                                            <binding destination="mb-ec-attribute" name="hidden" keyPath="content.compositeElement" id="mb-bd-091" />
                                                                                         </connections>
                                                                                     </button>
                                                                                     <tabView fixedFrame="YES" type="noTabsNoBorder" translatesAutoresizingMaskIntoConstraints="NO" id="Kqg-tT-dqx">
@@ -1617,6 +1619,7 @@
                                                                                         </buttonCell>
                                                                                         <connections>
                                                                                             <binding destination="mb-ec-attribute" name="value" keyPath="content.preservesValueInHistoryOnDeletion" id="mb-bd-015" />
+                                                                                            <binding destination="mb-ec-attribute" name="hidden" keyPath="content.compositeElement" id="mb-bd-092" />
                                                                                         </connections>
                                                                                     </button>
                                                                                     <button verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="xSt-Ch-k4b">
@@ -1629,6 +1632,7 @@
                                                                                         <connections>
                                                                                             <binding destination="mb-ec-attribute" name="value" keyPath="content.allowsExternalBinaryDataStorage" id="mb-bd-016" />
                                                                                             <binding destination="mb-ec-attribute" name="enabled" keyPath="content.binary" id="mb-bd-017" />
+                                                                                            <binding destination="mb-ec-attribute" name="hidden" keyPath="content.compositeElement" id="mb-bd-093" />
                                                                                         </connections>
                                                                                     </button>
                                                                                     <textField focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="WaE-hU-M23">

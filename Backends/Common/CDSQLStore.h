@@ -251,6 +251,13 @@ typedef enum {
    indexes only a prefix of a text or blob column.  Both optional. */
 - (BOOL)supportsPartialIndexes;
 - (NSString *)indexedColumn:(NSString *)column attributeType:(NSUInteger)attributeType;
+/* Spatial indexes, optional: an R-tree fetch index of two elements, a
+   point's, kept as the database keeps points - what follows ON <table> in
+   its CREATE INDEX - and the condition that the point of two columns lies
+   in a box, low[0..1] to high[0..1], which that index serves.  Without,
+   the index is a B-tree of the columns. */
+- (NSString *)spatialIndexOfColumns:(NSArray *)columns;
+- (NSString *)spatialConditionOfColumns:(NSArray *)columns low:(const double *)low high:(const double *)high;
 
 /* Migration DDL */
 - (NSString *)renameColumnSQLForTable:(NSString *)table from:(NSString *)oldName definition:(NSString *)definition;

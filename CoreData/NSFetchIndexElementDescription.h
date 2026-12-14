@@ -34,8 +34,9 @@ typedef NS_ENUM(NSUInteger, NSFetchIndexElementType) {
     NSFetchIndexDescription *_indexDescription;   /* not retained */
 }
 
-/* Raises for a property with no name, and for an R-tree element on
-   anything but an Integer 16, Integer 32 or Float attribute. */
+/* Raises for a property with no name, for a composite attribute, and for
+   an R-tree element on anything but an Integer 16, Integer 32 or Float
+   attribute - as Apple's does. */
 - (instancetype)initWithProperty:(NSPropertyDescription *)property
                    collationType:(NSFetchIndexElementType)collationType;
 
@@ -53,4 +54,21 @@ typedef NS_ENUM(NSUInteger, NSFetchIndexElementType) {
 
 - (NSFetchIndexDescription *)indexDescription;
 
+@end
+
+@class NSCompositeAttributeDescription;
+
+/* FreeCoreData's own, not Apple's: an element of a composite attribute,
+   indexed, named by its key path ("location.latitude"; the composite's
+   name first, then an element's, nested ones too).  Apple's Core Data
+   refuses a composite in an index, so a model with one is this port's
+   alone (Apple's momc refuses it too).  An R-tree element may be a Double
+   here as well, for a point's coordinates: the stores' spatial indexes
+   find candidates, and the fetch's own predicate decides.  propertyName
+   is the key path; property is the element.  Raises for a key path that
+   names no element of the composite, or one that is itself a composite. */
+@interface NSFetchIndexElementDescription (CDCompositeElements)
++ (instancetype)cd_indexElementWithKeyPath:(NSString *)keyPath
+                               ofComposite:(NSCompositeAttributeDescription *)composite
+                             collationType:(NSFetchIndexElementType)collationType;
 @end

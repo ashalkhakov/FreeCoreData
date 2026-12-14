@@ -30,7 +30,8 @@ typedef NS_ENUM(NSInteger, MBSelectionKind) {
   MBSelectionFetchRequest,
   MBSelectionConfiguration,
   MBSelectionFetchIndex,
-  MBSelectionComposite
+  MBSelectionComposite,
+  MBSelectionCompositeElement
 };
 
 /* What is selected, by name, so that it outlives the model being
@@ -38,12 +39,14 @@ typedef NS_ENUM(NSInteger, MBSelectionKind) {
    entity; an attribute, relationship or fetch index of an entity; a fetch
    request; a configuration (the implicit Default is "Default": a model
    that declares a configuration of that name has no implicit one), and
-   perhaps an entity picked on its page. */
+   perhaps an entity picked on its page; a composite, or an element of
+   one (name the composite's, elementName the element's). */
 @interface MBSelection : NSObject <NSCopying>
 @property (nonatomic, readonly) MBSelectionKind kind;
 @property (nonatomic, copy, readonly) NSString *entityName;
 @property (nonatomic, copy, readonly) NSString *name;
 @property (nonatomic, copy, readonly) NSString *configurationName;
+@property (nonatomic, copy, readonly) NSString *elementName;
 + (instancetype)selectionOfKind:(MBSelectionKind)kind
                      entityName:(NSString *)entityName
                            name:(NSString *)name
@@ -52,6 +55,9 @@ typedef NS_ENUM(NSInteger, MBSelectionKind) {
 + (instancetype)fetchRequestNamed:(NSString *)name;
 + (instancetype)configurationNamed:(NSString *)name;
 + (instancetype)compositeNamed:(NSString *)name;
++ (instancetype)element:(NSString *)element ofCompositeNamed:(NSString *)name;
+/* The composite's own, or one of its elements'. */
+@property (nonatomic, readonly, getter=isOfComposite) BOOL ofComposite;
 @end
 
 /* A new attribute description like `attribute`, of `cls` (a composite's,
@@ -121,6 +127,11 @@ NSAttributeDescription *MBAttributeLike(NSAttributeDescription *attribute, Class
 - (NSString *)addCompositeNamedLike:(NSString *)base;
 - (BOOL)removeCompositeNamed:(NSString *)name error:(NSError **)error;
 - (BOOL)renameCompositeNamed:(NSString *)name to:(NSString *)newName error:(NSError **)error;
+/* The composite whose elements hold `element` itself, or nil. */
+- (NSString *)compositeNameOfElement:(NSAttributeDescription *)element;
+/* After an element was changed where it is (see MBCompositeElementEditor):
+   each attribute made from its composite given it again. */
+- (void)syncCompositeAttributes;
 
 /* Says the model changed (MBModelEditorDidChangeNotification), now or,
    inside an edit, when it ends. */

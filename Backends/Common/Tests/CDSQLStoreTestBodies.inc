@@ -5377,3 +5377,156 @@ static NSDictionary *CDSQLLocation(double latitude, double longitude)
     NSArray *farthest = @[ @"east", @"west" ];
     XCTAssertTrue([farthest containsObject:[[rows firstObject] objectForKey:@"name"]], @"%@", rows);
 }
+
+/* -- R-tree fetch indexes ------------------------------------------------ */
+
+/* Spot(name, lat, lon, rank), lat and lon Floats in an R-tree index, as
+   Apple's Core Data allows one, and rank an R-tree of one. */
+- (void)useSpotModel
+{
+    NSEntityDescription *spot = [[NSEntityDescription alloc] init];
+    [spot setName:@"Spot"];
+    [spot setManagedObjectClassName:@"NSManagedObject"];
+    NSAttributeDescription *lat = CDSQLElement(@"lat", NSFloatAttributeType);
+    NSAttributeDescription *lon = CDSQLElement(@"lon", NSFloatAttributeType);
+    NSAttributeDescription *rank = CDSQLElement(@"rank", NSInteger32AttributeType);
+    [spot setProperties:@[ CDSQLElement(@"name", NSStringAttributeType), lat, lon, rank ]];
+    [spot setIndexes:@[
+        [[NSFetchIndexDescription alloc] initWithName:@"byPoint" elements:@[
+            [[NSFetchIndexElementDescription alloc] initWithProperty:lat collationType:NSFetchIndexElementTypeRTree],
+            [[NSFetchIndexElementDescription alloc] initWithProperty:lon collationType:NSFetchIndexElementTypeRTree] ]],
+        [[NSFetchIndexDescription alloc] initWithName:@"byRank" elements:@[
+            [[NSFetchIndexElementDescription alloc] initWithProperty:rank collationType:NSFetchIndexElementTypeRTree] ]] ]];
+
+    NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+    [model setEntities:@[ spot ]];
+
+    self.context = nil;
+    NSError *error = nil;
+    XCTAssertTrue([[self storeClass] destroyStoreAtURL:self.storeURL options:self.storeOptions error:&error], @"%@", error);
+    self.model = model;
+    self.context = [self newContext];
+}
+
+- (NSSet *)indexNamesOfStore:(id<CDSQLStoreCatalogue>)store
+{
+    NSError *error = nil;
+    id<CDSQLCatalogueRows> rows = [store execute:[store indexesInSchemaSQL] parameters:nil error:&error];
+    NSMutableSet *names = [NSMutableSet set];
+
+    XCTAssertNotNil(rows, @"%@", error);
+    for (NSUInteger row = 0; row < [rows rowCount]; row++)
+        [names addObject:[[rows stringAtRow:row column:0] lowercaseString]];
+    return names;
+}
+
+/* An R-tree index of a point is the database's spatial index of it where
+   it has one (PostgreSQL's GiST), a B-tree of the columns where not, and
+   one of one column a B-tree of it.  A fetch that bounds both the point's
+   columns asks within the box the index serves; one that leaves one
+   unbounded, which a row without that value may match, does not. */
+- (void)testAnRTreeOfAPointIsTheDatabasesSpatialIndex
+{
+    if (![self databaseAvailable]) return;
+    [self useSpotModel];
+    id<CDSQLStoreCatalogue> store = (id)[[[self.context persistentStoreCoordinator] persistentStores] firstObject];
+    NSSet *names = [self indexNamesOfStore:store];
+    BOOL spatial = [(id)store respondsToSelector:@selector(spatialIndexOfColumns:)];
+
+    XCTAssertTrue([names containsObject:@"z_spot_bypoint"], @"%@", names);
+    XCTAssertTrue([names containsObject:@"z_spot_byrank"], @"%@", names);
+    if (spatial) {
+        NSError *error = nil;
+        id<CDSQLCatalogueRows> definition = [store execute:@"SELECT indexdef FROM pg_indexes WHERE indexname = 'Z_Spot_byPoint'"
+                                                parameters:nil error:&error];
+        NSString *sql = [definition rowCount] > 0 ? [definition stringAtRow:0 column:0] : nil;
+        XCTAssertTrue([sql containsString:@"gist"] && [sql containsString:@"point("], @"%@", sql);
+    }
+
+    NSDictionary *spots = @{ @"lausanne" : @[ @46.52, @6.63 ], @"geneva" : @[ @46.2, @6.14 ], @"zurich" : @[ @47.37, @8.54 ],
+                             @"west" : @[ @0, @-179.9 ], @"half" : @[ @46.25 ], @"nowhere" : @[] };
+    for (NSString *name in spots) {
+        NSManagedObject *spot = [NSEntityDescription insertNewObjectForEntityForName:@"Spot" inManagedObjectContext:self.context];
+        NSArray *point = [spots objectForKey:name];
+        [spot setValue:name forKey:@"name"];
+        [spot setValue:([point count] > 0 ? [point objectAtIndex:0] : nil) forKey:@"lat"];
+        [spot setValue:([point count] > 1 ? [point objectAtIndex:1] : nil) forKey:@"lon"];
+        [spot setValue:@([name length]) forKey:@"rank"];
+    }
+    XCTAssertTrue([self save]);
+    NSManagedObjectContext *reader = [self newContext];
+    NSEntityDescription *entity = [[self.model entitiesByName] objectForKey:@"Spot"];
+    NSString *(^condition)(NSString *) = ^(NSString *format) {
+        return [(id)store _spatialConditionForPredicate:[NSPredicate predicateWithFormat:format] entity:entity];
+    };
+
+    XCTAssertEqualObjects([self namesOf:@"Spot" matching:@"lat BETWEEN {46, 46.6} AND lon > 0" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"geneva", @"lausanne" ]));
+    XCTAssertEqualObjects([self namesOf:@"Spot" matching:@"lat BETWEEN {46, 46.6}" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"geneva", @"half", @"lausanne" ]));
+    XCTAssertEqualObjects([self namesOf:@"Spot" matching:@"46.3 >= lat AND lon < 100" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"geneva", @"west" ]));
+    XCTAssertEqualObjects([self namesOf:@"Spot" matching:@"(lat < 46.3 AND lon > 0) OR name == 'x'" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"geneva" ]));
+    XCTAssertEqualObjects([self namesOf:@"Spot" matching:@"rank >= 6 AND lat > 40 AND lon > 7" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"zurich" ]));
+
+    if (spatial) {
+        XCTAssertTrue([condition(@"lat BETWEEN {46, 46.6} AND lon > 0") containsString:@"<@ box("], @"%@", condition(@"lat BETWEEN {46, 46.6} AND lon > 0"));
+        XCTAssertTrue([condition(@"46.3 >= lat AND lon < 100 AND name != 'x'") containsString:@"<@ box("]);
+    }
+    XCTAssertNil(condition(@"lat BETWEEN {46, 46.6}"), @"longitudes unbounded");
+    XCTAssertNil(condition(@"(lat < 46.3 AND lon > 0) OR name == 'x'"), @"an OR bounds nothing");
+    XCTAssertNil(condition(@"rank > 6"), @"no point's");
+}
+
+#if GNUSTEP
+/* FreeCoreData's own: a composite's elements in an R-tree index, by their
+   key paths, and the box of a distance found in it. */
+- (void)testAnRTreeOfACompositesElementsServesDistances
+{
+    if (![self databaseAvailable]) return;
+    NSManagedObjectModel *model = CDSQLCompositeModel(YES);
+    NSEntityDescription *place = [[model entitiesByName] objectForKey:@"Place"];
+    NSCompositeAttributeDescription *location = [[place attributesByName] objectForKey:@"location"];
+    [place setIndexes:@[
+        [[NSFetchIndexDescription alloc] initWithName:@"byPoint" elements:@[
+            [NSFetchIndexElementDescription cd_indexElementWithKeyPath:@"location.latitude" ofComposite:location collationType:NSFetchIndexElementTypeRTree],
+            [NSFetchIndexElementDescription cd_indexElementWithKeyPath:@"location.longitude" ofComposite:location collationType:NSFetchIndexElementTypeRTree] ]],
+        [[NSFetchIndexDescription alloc] initWithName:@"byAltitude" elements:@[
+            [NSFetchIndexElementDescription cd_indexElementWithKeyPath:@"location.altitude" ofComposite:location collationType:NSFetchIndexElementTypeBinary] ]] ]];
+    self.context = nil;
+    NSError *error = nil;
+    XCTAssertTrue([[self storeClass] destroyStoreAtURL:self.storeURL options:self.storeOptions error:&error], @"%@", error);
+    self.model = model;
+    self.context = [self newContext];
+    [self fillPlacesInContext:self.context];
+    [self fillFarPlacesInContext:self.context];
+
+    id<CDSQLStoreCatalogue> store = (id)[[[self.context persistentStoreCoordinator] persistentStores] firstObject];
+    NSSet *names = [self indexNamesOfStore:store];
+    XCTAssertTrue([names containsObject:@"z_place_bypoint"], @"%@", names);
+    XCTAssertTrue([names containsObject:@"z_place_byaltitude"], @"%@", names);
+
+    NSManagedObjectContext *reader = [self newContext];
+    NSString *from = @"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63)";
+
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:[from stringByAppendingString:@" < 100000"] sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"geneva", @"lausanne" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 0, 179.9) < 50000"
+                               sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"east", @"west" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 89.9, 0) < 50000"
+                               sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"pole-a", @"pole-b" ]));
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.altitude > 100" sortedBy:nil limit:0 inDatabase:YES inContext:reader],
+                          (@[ @"lausanne" ]));
+
+    if ([(id)store respondsToSelector:@selector(spatialIndexOfColumns:)]) {
+        NSString *box = [(id)store _spatialConditionForPredicate:[NSPredicate predicateWithFormat:[from stringByAppendingString:@" < 100000"]] entity:place];
+        XCTAssertTrue([box containsString:@"<@ box("], @"%@", box);
+        XCTAssertNil([(id)store _spatialConditionForPredicate:[NSPredicate predicateWithFormat:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 89.9, 0) < 50000"]
+                                                       entity:place], @"no longitudes near the pole");
+    }
+}
+#endif

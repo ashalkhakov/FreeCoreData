@@ -56,6 +56,13 @@ static NSArray *names(NSArray *indexes)
     XCTAssertNoThrow([[NSFetchIndexElementDescription alloc] initWithProperty:rank collationType:NSFetchIndexElementTypeRTree]);
     XCTAssertThrows([[NSFetchIndexElementDescription alloc] initWithProperty:title collationType:NSFetchIndexElementTypeRTree],
                     @"an R-tree holds numbers");
+    /* "rtree indexes can only be created for floats or integers < 32 bit" */
+    XCTAssertNoThrow([[NSFetchIndexElementDescription alloc] initWithProperty:attribute(@"count", NSInteger32AttributeType)
+                                                               collationType:NSFetchIndexElementTypeRTree]);
+    for (NSNumber *type in @[ @(NSDoubleAttributeType), @(NSInteger64AttributeType), @(NSDateAttributeType) ])
+        XCTAssertThrowsSpecificNamed(([[NSFetchIndexElementDescription alloc] initWithProperty:attribute(@"other", [type unsignedIntegerValue])
+                                                                                 collationType:NSFetchIndexElementTypeRTree]),
+                                     NSException, NSInvalidArgumentException, @"%@", type);
     XCTAssertThrows([[NSFetchIndexElementDescription alloc] initWithProperty:[[NSAttributeDescription alloc] init]
                                                               collationType:NSFetchIndexElementTypeBinary],
                     @"an element names its property");

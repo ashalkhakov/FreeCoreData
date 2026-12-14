@@ -115,8 +115,13 @@ static NSDictionary *location(double latitude, double longitude)
 - (void)tearDown
 {
     NSFileManager *manager = [NSFileManager defaultManager];
-    for (NSString *suffix in [NSArray arrayWithObjects:@"", @"-wal", @"-shm", nil])
-        [manager removeItemAtPath:[[self.storeURL path] stringByAppendingString:suffix] error:NULL];
+    NSString *directory = [[self.storeURL path] stringByDeletingLastPathComponent];
+    NSString *stem = [[[self.storeURL path] lastPathComponent] stringByDeletingPathExtension];
+
+    /* The store, and those made beside it (-storeURLNamed:). */
+    for (NSString *file in [manager contentsOfDirectoryAtPath:directory error:NULL])
+        if ([file hasPrefix:stem])
+            [manager removeItemAtPath:[directory stringByAppendingPathComponent:file] error:NULL];
 }
 
 - (NSManagedObjectContext *)contextWithStoreType:(NSString *)type URL:(NSURL *)url
@@ -445,6 +450,207 @@ static NSDictionary *location(double latitude, double longitude)
     XCTAssertEqualWithAccuracy([[expression expressionValueWithObject:geneva context:nil] doubleValue], 51768.60918093736, 1e-6);
 }
 
+#pragma mark - Defaults and indexes, as Apple's
+
+/* Apple's: "Unsupported default value for composite. Must be an
+   NSDictionary." - nil too. */
+- (void)testTheDefaultIsADictionary
+{
+    NSCompositeAttributeDescription *here = locationAttribute(@"location");
+
+    XCTAssertThrowsSpecificNamed([here setDefaultValue:@"here"], NSException, NSInvalidArgumentException);
+    XCTAssertThrowsSpecificNamed([here setDefaultValue:nil], NSException, NSInvalidArgumentException);
+    XCTAssertNoThrow([here setDefaultValue:location(46.5, 6.6)]);
+    XCTAssertEqualObjects([here defaultValue], location(46.5, 6.6));
+}
+
+- (void)testANewObjectHasTheDefault
+{
+    NSEntityDescription *place = [[self.model entitiesByName] objectForKey:@"Place"];
+    [[[place attributesByName] objectForKey:@"location"] setDefaultValue:location(46.5, 6.6)];
+    NSManagedObjectContext *context = [self context];
+    NSManagedObject *object = [NSEntityDescription insertNewObjectForEntityForName:@"Place" inManagedObjectContext:context];
+
+    XCTAssertEqualObjects([object valueForKey:@"location"], location(46.5, 6.6));
+    [object setValue:@"here" forKey:@"name"];
+    XCTAssertTrue([context save:NULL]);
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.latitude == 46.5" in:[self context]], [NSArray arrayWithObject:@"here"]);
+}
+
+/* Apple's: "Can't create an index element with composite property". */
+- (void)testACompositeIsNoIndexElement
+{
+    XCTAssertThrowsSpecificNamed(([[NSFetchIndexElementDescription alloc] initWithProperty:locationAttribute(@"location")
+                                                                             collationType:NSFetchIndexElementTypeBinary]),
+                                 NSException, NSInvalidArgumentException);
+    XCTAssertThrowsSpecificNamed(([[NSFetchIndexElementDescription alloc] initWithProperty:locationAttribute(@"location")
+                                                                             collationType:NSFetchIndexElementTypeRTree]),
+                                 NSException, NSInvalidArgumentException);
+}
+
+#pragma mark - Migrating a point kept otherwise
+
+/* Place(name, location): location a composite of latitude, longitude and,
+   with altitude, altitude - or a Transformable dictionary of the same. */
+static NSManagedObjectModel *pointModel(BOOL asComposite, BOOL altitude)
+{
+    NSAttributeDescription *point;
+
+    if (asComposite) {
+        NSMutableArray *elements = [NSMutableArray arrayWithObjects:
+            attribute(@"latitude", NSDoubleAttributeType), attribute(@"longitude", NSDoubleAttributeType), nil];
+        if (altitude)
+            [elements addObject:attribute(@"altitude", NSDoubleAttributeType)];
+        point = composite(@"location", elements);
+    } else {
+        point = attribute(@"location", NSTransformableAttributeType);
+        /* NSSecureUnarchiveFromDataTransformerName, which GNUstep's base
+           does not declare. */
+        [point setValueTransformerName:@"NSSecureUnarchiveFromData"];
+        [point setAttributeValueClassName:@"NSDictionary"];
+    }
+
+    NSEntityDescription *place = [[NSEntityDescription alloc] init];
+    [place setName:@"Place"];
+    [place setManagedObjectClassName:@"NSManagedObject"];
+    [place setProperties:[NSArray arrayWithObjects:attribute(@"name", NSStringAttributeType), point, nil]];
+    NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+    [model setEntities:[NSArray arrayWithObject:place]];
+    return model;
+}
+
+static NSDictionary *lausanne(BOOL altitude)
+{
+    NSMutableDictionary *point = [NSMutableDictionary dictionaryWithDictionary:location(46.52, 6.63)];
+    if (altitude)
+        [point setObject:[NSNumber numberWithDouble:495] forKey:@"altitude"];
+    return point;
+}
+
+/* A store of model with lausanne, and nowhere without a point. */
+- (void)makeStoreAt:(NSURL *)url model:(NSManagedObjectModel *)model altitude:(BOOL)altitude
+{
+    NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+    NSError *error = nil;
+    NSPersistentStore *store = [coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url options:nil error:&error];
+    XCTAssertNotNil(store, @"%@", error);
+    NSManagedObjectContext *context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
+    [context setPersistentStoreCoordinator:coordinator];
+    [self insertPlace:@"lausanne" location:lausanne(altitude) into:context];
+    [self insertPlace:@"nowhere" location:nil into:context];
+    XCTAssertTrue([context save:&error], @"%@", error);
+    XCTAssertTrue([coordinator removePersistentStore:store error:&error], @"%@", error);
+}
+
+/* name -> location (NSNull for none) of the places of a store. */
+- (NSDictionary *)pointsAt:(NSURL *)url model:(NSManagedObjectModel *)model options:(NSDictionary *)options
+{
+    NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+    NSError *error = nil;
+    NSPersistentStore *store = [coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url options:options error:&error];
+    XCTAssertNotNil(store, @"%@", error);
+    NSManagedObjectContext *context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
+    [context setPersistentStoreCoordinator:coordinator];
+    NSMutableDictionary *points = [NSMutableDictionary dictionary];
+    for (NSManagedObject *place in [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Place"] error:&error]) {
+        id point = [place valueForKey:@"location"];
+        [points setObject:(point != nil) ? point : [NSNull null] forKey:[place valueForKey:@"name"]];
+    }
+    [coordinator removePersistentStore:store error:NULL];
+    return points;
+}
+
+- (NSURL *)storeURLNamed:(NSString *)name
+{
+    NSURL *url = [NSURL fileURLWithPath:[[[self.storeURL path] stringByDeletingPathExtension] stringByAppendingFormat:@"-%@.sqlite", name]];
+    for (NSString *suffix in [NSArray arrayWithObjects:@"", @"-wal", @"-shm", nil])
+        [[NSFileManager defaultManager] removeItemAtPath:[[url path] stringByAppendingString:suffix] error:NULL];
+    return url;
+}
+
+/* Inferred, as Apple's are: a composite's elements are mapped by their key
+   paths, from the source's where it has them; a Transformable becoming a
+   composite, or one becoming the other, maps nothing - so a lightweight
+   migration loses the point, as Apple's does. */
+- (void)testALightweightMigrationMapsElementsByKeyPath
+{
+    NSError *error = nil;
+    NSMappingModel *added = [NSMappingModel inferredMappingModelForSourceModel:pointModel(YES, NO) destinationModel:pointModel(YES, YES) error:&error];
+    NSArray *mappings = [[[added entityMappings] firstObject] attributeMappings];
+    NSMutableDictionary *expressions = [NSMutableDictionary dictionary];
+
+    XCTAssertNotNil(added, @"%@", error);
+    for (NSPropertyMapping *mapping in mappings)
+        [expressions setObject:([mapping valueExpression] != nil) ? [[mapping valueExpression] description] : @"nil" forKey:[mapping name]];
+    XCTAssertEqualObjects([expressions objectForKey:@"location.latitude"], @"FUNCTION($source, \"valueForKey:\" , \"location.latitude\")");
+    XCTAssertEqualObjects([expressions objectForKey:@"location.altitude"], @"nil");
+    XCTAssertNil([expressions objectForKey:@"location"]);
+
+    NSMappingModel *wrapped = [NSMappingModel inferredMappingModelForSourceModel:pointModel(NO, NO) destinationModel:pointModel(YES, NO) error:&error];
+    for (NSPropertyMapping *mapping in [[[wrapped entityMappings] firstObject] attributeMappings])
+        if ([[mapping name] hasPrefix:@"location"])
+            XCTAssertNil([mapping valueExpression], @"%@", [mapping name]);
+
+    NSDictionary *options = [NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithBool:YES], NSMigratePersistentStoresAutomaticallyOption,
+                                                                       [NSNumber numberWithBool:YES], NSInferMappingModelAutomaticallyOption, nil];
+    NSURL *url = [self storeURLNamed:@"lightweight"];
+    [self makeStoreAt:url model:pointModel(YES, YES) altitude:YES];
+    XCTAssertEqualObjects([self pointsAt:url model:pointModel(YES, NO) options:options],
+                          ([NSDictionary dictionaryWithObjectsAndKeys:lausanne(NO), @"lausanne", [NSNull null], @"nowhere", nil]),
+                          @"altitude dropped, the rest kept");
+
+    url = [self storeURLNamed:@"lightweight-wrapped"];
+    [self makeStoreAt:url model:pointModel(NO, NO) altitude:NO];
+    XCTAssertEqualObjects([self pointsAt:url model:pointModel(YES, NO) options:options],
+                          ([NSDictionary dictionaryWithObjectsAndKeys:[NSNull null], @"lausanne", [NSNull null], @"nowhere", nil]));
+}
+
+/* A mapping that says so moves the point - $source.location, the
+   Transformable's dictionary - into the composite, and back, with an
+   altitude or without. */
+- (void)testAnExplicitMappingMovesAPointBetweenATransformableAndAComposite
+{
+    BOOL flags[2] = { NO, YES };
+
+    for (int a = 0; a < 2; a++)
+        for (int c = 0; c < 2; c++) {
+            BOOL altitude = flags[a], toComposite = flags[c];
+            NSManagedObjectModel *source = pointModel(!toComposite, altitude), *destination = pointModel(toComposite, altitude);
+            NSURL *from = [self storeURLNamed:[NSString stringWithFormat:@"from-%d-%d", a, c]];
+            NSURL *to = [self storeURLNamed:[NSString stringWithFormat:@"to-%d-%d", a, c]];
+            [self makeStoreAt:from model:source altitude:altitude];
+
+            NSEntityMapping *places = [[NSEntityMapping alloc] init];
+            [places setName:@"PlaceToPlace"];
+            [places setMappingType:NSCopyEntityMappingType];
+            [places setSourceEntityName:@"Place"];
+            [places setDestinationEntityName:@"Place"];
+            [places setSourceEntityVersionHash:[[[source entitiesByName] objectForKey:@"Place"] versionHash]];
+            [places setDestinationEntityVersionHash:[[[destination entitiesByName] objectForKey:@"Place"] versionHash]];
+            [places setSourceExpression:[NSExpression expressionWithFormat:
+                @"FETCH(FUNCTION($manager, 'fetchRequestForSourceEntityNamed:predicateString:', 'Place', 'TRUEPREDICATE'), FUNCTION($manager, 'sourceContext'), NO)"]];
+            NSMutableArray *attributes = [NSMutableArray array];
+            for (NSString *name in [NSArray arrayWithObjects:@"name", @"location", nil]) {
+                NSPropertyMapping *mapping = [[NSPropertyMapping alloc] init];
+                [mapping setName:name];
+                [mapping setValueExpression:[NSExpression expressionWithFormat:[@"$source." stringByAppendingString:name]]];
+                [attributes addObject:mapping];
+            }
+            [places setAttributeMappings:attributes];
+            NSMappingModel *mapping = [[NSMappingModel alloc] init];
+            [mapping setEntityMappings:[NSArray arrayWithObject:places]];
+
+            NSMigrationManager *manager = [[NSMigrationManager alloc] initWithSourceModel:source destinationModel:destination];
+            NSError *error = nil;
+            XCTAssertTrue([manager migrateStoreFromURL:from type:NSSQLiteStoreType options:nil withMappingModel:mapping
+                                      toDestinationURL:to destinationType:NSSQLiteStoreType destinationOptions:nil error:&error],
+                          @"%@", error);
+            XCTAssertEqualObjects([self pointsAt:to model:destination options:nil],
+                                  ([NSDictionary dictionaryWithObjectsAndKeys:lausanne(altitude), @"lausanne", [NSNull null], @"nowhere", nil]),
+                                  @"altitude %d, to the composite %d", altitude, toComposite);
+        }
+}
+
 #if GNUSTEP
 
 #pragma mark - The port's own: the atomic stores keep composites
@@ -470,6 +676,177 @@ static NSDictionary *location(double latitude, double longitude)
     [self populatePlacesIn:context];
     XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.latitude > 46.3" arguments:nil sortedBy:@"location.latitude" ascending:YES in:context],
                           ([NSArray arrayWithObjects:@"lausanne", @"zurich", nil]));
+}
+
+#pragma mark - The port's own: an element of a composite in an index
+
+- (NSFetchIndexElementDescription *)element:(NSString *)keyPath ofEntity:(NSString *)entity type:(NSFetchIndexElementType)type
+{
+    NSEntityDescription *described = [[self.model entitiesByName] objectForKey:entity];
+    NSString *name = [[keyPath componentsSeparatedByString:@"."] objectAtIndex:0];
+
+    return [NSFetchIndexElementDescription cd_indexElementWithKeyPath:keyPath
+                                                          ofComposite:[[described attributesByName] objectForKey:name]
+                                                        collationType:type];
+}
+
+/* Place gets byPoint, of location.latitude and location.longitude. */
+- (void)indexPlacesByPoint:(NSFetchIndexElementType)type
+{
+    NSArray *elements = [NSArray arrayWithObjects:
+        [self element:@"location.latitude" ofEntity:@"Place" type:type],
+        [self element:@"location.longitude" ofEntity:@"Place" type:type], nil];
+    NSFetchIndexDescription *index = [[NSFetchIndexDescription alloc] initWithName:@"byPoint" elements:elements];
+
+    [[[self.model entitiesByName] objectForKey:@"Place"] setIndexes:[NSArray arrayWithObject:index]];
+}
+
+- (void)testAnElementIsIndexedByItsKeyPath
+{
+    NSFetchIndexElementDescription *latitude = [self element:@"location.latitude" ofEntity:@"Place" type:NSFetchIndexElementTypeRTree];
+
+    XCTAssertEqualObjects([latitude propertyName], @"location.latitude");
+    XCTAssertEqualObjects([[latitude property] name], @"latitude");
+    XCTAssertEqual([latitude collationType], NSFetchIndexElementTypeRTree, @"a Double, which an R-tree of a point's may be");
+    XCTAssertNoThrow([self element:@"end.meta.label" ofEntity:@"Trip" type:NSFetchIndexElementTypeBinary], @"nested");
+    XCTAssertThrowsSpecificNamed([self element:@"end.meta.label" ofEntity:@"Trip" type:NSFetchIndexElementTypeRTree],
+                                 NSException, NSInvalidArgumentException, @"an R-tree holds numbers");
+    XCTAssertThrowsSpecificNamed([self element:@"end.meta" ofEntity:@"Trip" type:NSFetchIndexElementTypeBinary],
+                                 NSException, NSInvalidArgumentException, @"a composite is no element");
+    XCTAssertThrowsSpecificNamed([self element:@"location.nowhere" ofEntity:@"Place" type:NSFetchIndexElementTypeBinary],
+                                 NSException, NSInvalidArgumentException);
+    XCTAssertThrowsSpecificNamed([self element:@"location" ofEntity:@"Place" type:NSFetchIndexElementTypeBinary],
+                                 NSException, NSInvalidArgumentException);
+
+    [self indexPlacesByPoint:NSFetchIndexElementTypeRTree];
+    NSManagedObjectModel *copy = [NSKeyedUnarchiver unarchiveObjectWithData:[NSKeyedArchiver archivedDataWithRootObject:self.model]];
+    NSFetchIndexDescription *index = [[[[copy entitiesByName] objectForKey:@"Place"] indexes] firstObject];
+
+    XCTAssertEqualObjects([[index elements] valueForKey:@"propertyName"],
+                          ([NSArray arrayWithObjects:@"location.latitude", @"location.longitude", nil]));
+    XCTAssertEqualObjects([[[index elements] lastObject] valueForKeyPath:@"property.name"], @"longitude");
+}
+
+/* name -> sql of the store's schema objects of a type. */
+- (NSDictionary *)schemaObjectsOfType:(NSString *)type
+{
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    sqlite3 *database = NULL;
+    sqlite3_stmt *statement = NULL;
+
+    sqlite3_open([[self.storeURL path] UTF8String], &database);
+    sqlite3_prepare_v2(database, "SELECT name, sql FROM sqlite_master WHERE type = ? AND sql IS NOT NULL", -1, &statement, NULL);
+    sqlite3_bind_text(statement, 1, [type UTF8String], -1, SQLITE_TRANSIENT);
+    while (sqlite3_step(statement) == SQLITE_ROW)
+        [result setObject:[NSString stringWithUTF8String:(const char *)sqlite3_column_text(statement, 1)]
+                   forKey:[NSString stringWithUTF8String:(const char *)sqlite3_column_text(statement, 0)]];
+    sqlite3_finalize(statement);
+    sqlite3_close(database);
+    return result;
+}
+
+/* The rows of a query on the store's file, each its columns joined by
+   ",": made, or changed, beside the store. */
+- (NSArray *)rowsOf:(NSString *)sql
+{
+    NSMutableArray *rows = [NSMutableArray array];
+    sqlite3 *database = NULL;
+    sqlite3_stmt *statement = NULL;
+
+    sqlite3_open([[self.storeURL path] UTF8String], &database);
+    XCTAssertEqual(sqlite3_prepare_v2(database, [sql UTF8String], -1, &statement, NULL), SQLITE_OK, @"%s", sqlite3_errmsg(database));
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        NSMutableArray *columns = [NSMutableArray array];
+        int i;
+
+        for (i = 0; i < sqlite3_column_count(statement); i++)
+            [columns addObject:(sqlite3_column_text(statement, i) != NULL)
+                ? [NSString stringWithUTF8String:(const char *)sqlite3_column_text(statement, i)] : @"NULL"];
+        [rows addObject:[columns componentsJoinedByString:@","]];
+    }
+    sqlite3_finalize(statement);
+    sqlite3_close(database);
+    return rows;
+}
+
+- (void)testABinaryIndexOfElementsIsOfTheirColumns
+{
+    [self indexPlacesByPoint:NSFetchIndexElementTypeBinary];
+    [self populatePlacesIn:[self context]];
+
+    XCTAssertEqualObjects([[self schemaObjectsOfType:@"index"] objectForKey:@"Z_Place_byPoint"],
+                          @"CREATE INDEX Z_Place_byPoint ON ZPLACE (ZLATITUDE COLLATE BINARY ASC, ZLONGITUDE COLLATE BINARY ASC)");
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.latitude > 46.3" in:[self context]],
+                          ([NSArray arrayWithObjects:@"lausanne", @"zurich", nil]));
+}
+
+/* An R-tree of the places that have a point, kept as they change. */
+- (void)testAnRTreeKeepsThePoints
+{
+    [self indexPlacesByPoint:NSFetchIndexElementTypeRTree];
+    NSManagedObjectContext *context = [self context];
+    [self populatePlacesIn:context];
+    NSString *points = @"SELECT ZNAME FROM ZPLACE WHERE Z_PK IN (SELECT Z_PK FROM Z_Place_byPoint) ORDER BY ZNAME";
+
+    XCTAssertNotNil([[self schemaObjectsOfType:@"table"] objectForKey:@"Z_Place_byPoint"]);
+    XCTAssertEqualObjects([self rowsOf:points], ([NSArray arrayWithObjects:@"geneva", @"lausanne", @"zurich", nil]),
+                          @"none for nowhere, which has no point");
+
+    NSArray *places = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Place"] error:NULL];
+    NSManagedObject *(^named)(NSString *) = ^(NSString *name) {
+        return [[places filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"name == %@", name]] lastObject];
+    };
+
+    [named(@"geneva") setValue:nil forKey:@"location"];
+    [named(@"nowhere") setValue:location(10, 20) forKey:@"location"];
+    [named(@"zurich") setValue:location(-30, -40) forKey:@"location"];
+    [context deleteObject:named(@"lausanne")];
+    XCTAssertTrue([context save:NULL]);
+
+    XCTAssertEqualObjects([self rowsOf:points], ([NSArray arrayWithObjects:@"nowhere", @"zurich", nil]));
+    XCTAssertEqualObjects([self rowsOf:@"SELECT ZLATITUDE_MIN, ZLONGITUDE_MAX FROM Z_Place_byPoint, ZPLACE "
+                                       @"WHERE Z_Place_byPoint.Z_PK = ZPLACE.Z_PK AND ZNAME = 'zurich'"],
+                          [NSArray arrayWithObject:@"-30.0,-40.0"]);
+}
+
+/* Fetches that bound the point look in the R-tree first - a row taken out
+   of it beside the store is not found by them - and find what memory
+   does. */
+- (void)testFetchesLookInTheRTree
+{
+    [self indexPlacesByPoint:NSFetchIndexElementTypeRTree];
+    NSManagedObjectContext *context = [self context];
+    [self populatePlacesIn:context];
+    [self populateFarPlacesIn:context];
+    [self insertPlace:@"half" location:[NSDictionary dictionaryWithObject:[NSNumber numberWithDouble:46.25] forKey:@"latitude"] into:context];
+    XCTAssertTrue([context save:NULL]);
+    NSManagedObjectContext *reader = [self context];
+    NSString *from = @"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 46.52, 6.63)";
+
+    /* half has no longitude, so no place in the R-tree: a predicate that
+       asks nothing of longitudes finds it without. */
+    [self assertPlacesMatching:@"location.latitude BETWEEN {46, 46.6}" are:([NSArray arrayWithObjects:@"geneva", @"half", @"lausanne", nil]) in:reader];
+    [self assertPlacesMatching:@"location.latitude BETWEEN {46, 46.6} AND location.longitude > 0" are:([NSArray arrayWithObjects:@"geneva", @"lausanne", nil]) in:reader];
+    [self assertPlacesMatching:@"location.latitude > 46.3 AND location.longitude < 7 AND name != 'x'" are:([NSArray arrayWithObjects:@"lausanne", @"pole-a", nil]) in:reader];
+    [self assertPlacesMatching:@"46.3 >= location.latitude" are:([NSArray arrayWithObjects:@"east", @"geneva", @"half", @"west", nil]) in:reader];
+    [self assertPlacesMatching:@"46.3 >= location.latitude AND location.longitude < 100" are:([NSArray arrayWithObjects:@"geneva", @"west", nil]) in:reader];
+    [self assertPlacesMatching:@"location.longitude == 6.14" are:[NSArray arrayWithObject:@"geneva"] in:reader];
+    [self assertPlacesMatching:[from stringByAppendingString:@" < 100000"] are:([NSArray arrayWithObjects:@"geneva", @"lausanne", nil]) in:reader];
+    [self assertPlacesMatching:[from stringByAppendingString:@" BETWEEN {100000, 200000}"] are:[NSArray arrayWithObject:@"zurich"] in:reader];
+    [self assertPlacesMatching:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 0, 179.9) < 50000"
+                           are:([NSArray arrayWithObjects:@"east", @"west", nil]) in:reader];
+    [self assertPlacesMatching:@"FUNCTION(location, 'cd_distanceToLatitude:longitude:', 89.9, 0) < 50000"
+                           are:([NSArray arrayWithObjects:@"pole-a", @"pole-b", nil]) in:reader];
+
+    [self rowsOf:@"DELETE FROM Z_Place_byPoint WHERE Z_PK IN (SELECT Z_PK FROM ZPLACE WHERE ZNAME = 'geneva')"];
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.latitude < 46.3 AND location.latitude > 40 AND location.longitude > 0" in:reader],
+                          [NSArray array], @"found in the R-tree");
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"location.latitude < 46.3 AND location.latitude > 40" in:reader],
+                          ([NSArray arrayWithObjects:@"geneva", @"half", nil]), @"longitudes unbounded: not in the R-tree");
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:[from stringByAppendingString:@" < 100000"] in:reader], [NSArray arrayWithObject:@"lausanne"],
+                          @"found in the R-tree");
+    XCTAssertEqualObjects([self namesOf:@"Place" matching:@"(location.latitude < 46.3 AND location.latitude > 40 AND location.longitude > 0) OR name == 'x'" in:reader],
+                          [NSArray arrayWithObject:@"geneva"], @"an OR bounds nothing");
 }
 
 #pragma mark - The port's own: distances asked in SQL

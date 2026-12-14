@@ -16,6 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
+#import <CoreData/NSCompositeAttributeDescription.h>
 
 NSString * const NSMigrationManagerKey=@"manager";
 NSString * const NSMigrationSourceObjectKey=@"source";
@@ -34,8 +35,52 @@ NSString * const NSMigrationEntityPolicyKey=@"entityPolicy";
    return YES;
 }
 
+/* The key an expression reads from the source as an inferred mapping of a
+   composite's element does - FUNCTION($source, "valueForKey:",
+   "location.latitude") - or nil. */
+static NSString *sourceKeyPathOfExpression(NSExpression *expression){
+   if([expression expressionType]!=NSFunctionExpressionType || ![[expression function] isEqualToString:@"valueForKey:"])
+    return nil;
+
+   NSExpression *operand=[expression operand];
+   NSArray      *arguments=[expression arguments];
+
+   if([operand expressionType]!=NSVariableExpressionType || ![[operand variable] isEqualToString:NSMigrationSourceObjectKey] ||
+      [arguments count]!=1 || [[arguments objectAtIndex:0] expressionType]!=NSConstantValueExpressionType)
+    return nil;
+
+   id key=[[arguments objectAtIndex:0] constantValue];
+
+   return ([key isKindOfClass:[NSString class]] && [key rangeOfString:@"."].location!=NSNotFound)?key:nil;
+}
+
+/* Puts value at keyPath ("location.meta.label") in the dictionaries of
+   composites, by the composite's name, making those on the way. */
+static void setCompositeValue(NSMutableDictionary *composites,NSString *keyPath,id value){
+   NSArray             *keys=[keyPath componentsSeparatedByString:@"."];
+   NSMutableDictionary *level=composites;
+   NSUInteger           i;
+
+   for(i=0;i+1<[keys count];i++){
+    NSMutableDictionary *next=[level objectForKey:[keys objectAtIndex:i]];
+
+    if(next==nil){
+     next=[NSMutableDictionary dictionary];
+     [level setObject:next forKey:[keys objectAtIndex:i]];
+    }
+    level=next;
+   }
+   [level setObject:value forKey:[keys lastObject]];
+}
+
 -(id)_valueForPropertyMapping:(NSPropertyMapping *)propertyMapping sourceInstance:(NSManagedObject *)sInstance entityMapping:(NSEntityMapping *)mapping manager:(NSMigrationManager *)manager {
    NSExpression *expression=[propertyMapping valueExpression];
+   NSString     *sourceKeyPath=sourceKeyPathOfExpression(expression);
+
+   /* An element of a composite, read from inside the source's: a managed
+      object answers no key path through a composite for its key. */
+   if(sourceKeyPath!=nil)
+    return [sInstance valueForKeyPath:sourceKeyPath];
 
    if(expression!=nil){
     NSMutableDictionary *context=[NSMutableDictionary dictionary];
@@ -54,7 +99,13 @@ NSString * const NSMigrationEntityPolicyKey=@"entityPolicy";
       exists. */
    NSEntityDescription *sourceEntity=[sInstance entity];
 
-   if([[sourceEntity propertiesByName] objectForKey:[propertyMapping name]]==nil)
+   NSPropertyDescription *sourceProperty=[[sourceEntity propertiesByName] objectForKey:[propertyMapping name]];
+   NSPropertyDescription *destinationProperty=[[[manager destinationEntityForEntityMapping:mapping] propertiesByName] objectForKey:[propertyMapping name]];
+
+   if(sourceProperty==nil)
+    return nil;
+   /* Nor between a composite and what is not one, which moves no value. */
+   if([sourceProperty isKindOfClass:[NSCompositeAttributeDescription class]]!=[destinationProperty isKindOfClass:[NSCompositeAttributeDescription class]])
     return nil;
 
    return [sInstance valueForKey:[propertyMapping name]];
@@ -68,12 +119,22 @@ NSString * const NSMigrationEntityPolicyKey=@"entityPolicy";
 
    NSManagedObject *dInstance=[NSEntityDescription insertNewObjectForEntityForName:[destinationEntity name] inManagedObjectContext:[manager destinationContext]];
 
+   /* A composite's elements, mapped by their key paths, are put together
+      as its dictionary; none with a value leaves it without one. */
+   NSMutableDictionary *composites=[NSMutableDictionary dictionary];
+
    for(NSPropertyMapping *propertyMapping in [mapping attributeMappings]){
     id value=[self _valueForPropertyMapping:propertyMapping sourceInstance:sInstance entityMapping:mapping manager:manager];
 
-    if(value!=nil)
+    if(value==nil)
+     continue;
+    if([[propertyMapping name] rangeOfString:@"."].location!=NSNotFound)
+     setCompositeValue(composites,[propertyMapping name],value);
+    else
      [dInstance setValue:value forKey:[propertyMapping name]];
    }
+   for(NSString *name in composites)
+    [dInstance setValue:[composites objectForKey:name] forKey:name];
 
    [manager associateSourceInstance:sInstance withDestinationInstance:dInstance forEntityMapping:mapping];
 

@@ -73,8 +73,11 @@ shows the edited version.
   their elements' names and types; an attribute of type Composite picks
   its composite on its type's page.  Every attribute made from a
   composite follows its edits, and a composite nothing uses yet is kept
-  in the file.  An element's other details (optional, default,
-  validation) are kept but not yet edited here
+  in the file.  An element picked on its composite's page is inspected
+  as an attribute is - its optional flag, default and validation - each
+  change one undo step.  With FreeCoreData's Core Data (on GNUstep), a
+  fetch index may have a composite's element by its key path
+  (`location.latitude`), which Apple's Core Data does not index
 - Model versions (add, switch, set current), and each version's
   Identifier — Xcode's File inspector field, written as
   `userDefinedModelVersionIdentifier` and compiled into the model's

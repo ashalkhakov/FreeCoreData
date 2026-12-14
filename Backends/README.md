@@ -208,6 +208,21 @@ or longitude has a nil distance, which compares as nil does in memory. The
 distance is asked in SQL for a composite of the fetched entity itself; one
 reached through a relationship is evaluated in memory.
 
+### Spatial indexes
+
+A fetch index element may name an element of a composite by its key path
+(`location.latitude`; FreeCoreData's own, see the top-level README), and
+its index is of that element's column. An R-tree fetch index of two
+elements, a point's, is a GiST index of the point on PostgreSQL
+(`USING gist (point("ZLATITUDE", "ZLONGITUDE"))`), and a fetch whose
+predicate bounds both - ranges ANDed, or a distance below a radius - adds
+`point(...) <@ box(...)`, which that index serves; one that leaves either
+unbounded does not, since a row without that value is in no box yet may
+match. Any other R-tree index, and every one on MySQL and MariaDB, is a
+B-tree of its columns, which the ranges and a distance's bounding box use
+as they are. (MySQL's and MariaDB's SPATIAL indexes need a NOT NULL
+geometry column of their own, which a nullable point's columns are not.)
+
 ## Asking whether the database answers a fetch
 
 A fetch whose predicate does not translate still answers, from memory,

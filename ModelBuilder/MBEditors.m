@@ -195,6 +195,14 @@ static BOOL MBValidatePredicate(id *value, NSError **error)
     return [MBVersionEditor editorForModelEditor:modelEditor];
   if ([subject isKindOfClass:[NSEntityDescription class]])
     return [MBEntityEditor editorForEntityNamed:[subject name] modelEditor:modelEditor];
+  /* An element of a composite has no entity: it is one of the model
+     editor's composites'. */
+  if ([subject isKindOfClass:[NSAttributeDescription class]] && ![subject entity]) {
+    NSString *composite = [modelEditor compositeNameOfElement:subject];
+    return composite ? [MBCompositeElementEditor editorForElementNamed:[subject name]
+                                                      ofCompositeNamed:composite
+                                                           modelEditor:modelEditor] : nil;
+  }
   if ([subject isKindOfClass:[NSAttributeDescription class]])
     return [MBAttributeEditor editorForAttributeNamed:[subject name]
                                                entity:[subject entity]
@@ -486,13 +494,34 @@ static BOOL MBValidatePredicate(id *value, NSError **error)
   for (NSDictionary *row in rows) {
     NSMutableArray *elements = [NSMutableArray array];
     for (NSDictionary *item in row[@"elements"]) {
-      NSPropertyDescription *property = item[@"expression"] ?: entity.propertiesByName[item[@"property"]];
-      if (!property) continue;   /* a property since removed */
+      NSString *keyPath = item[@"property"];
+      NSFetchIndexElementType type = [item[@"rtree"] boolValue] ? NSFetchIndexElementTypeRTree : NSFetchIndexElementTypeBinary;
       NSFetchIndexElementDescription *element = nil;
+      /* An element of a composite, by its key path: FreeCoreData's alone
+         (NSFetchIndexElementDescription's CDCompositeElements). */
+      if (!item[@"expression"] && [keyPath rangeOfString:@"."].location != NSNotFound) {
+        id composite = entity.propertiesByName[[keyPath componentsSeparatedByString:@"."].firstObject];
+        if (![composite isKindOfClass:[NSCompositeAttributeDescription class]]) continue;   /* since removed */
+#if GNUSTEP
+        @try {
+          element = [NSFetchIndexElementDescription cd_indexElementWithKeyPath:keyPath ofComposite:composite collationType:type];
+        } @catch (NSException *exception) {
+          [self failWith:[NSString stringWithFormat:@"%@: %@", row[@"name"], exception.reason]];
+          return;
+        }
+        element.ascending = item[@"ascending"] ? [item[@"ascending"] boolValue] : YES;
+        [elements addObject:element];
+        continue;
+#else
+        [self failWith:[NSString stringWithFormat:@"%@: %@ is an element of a composite, which only FreeCoreData's Core Data indexes.",
+                                                  row[@"name"], keyPath]];
+        return;
+#endif
+      }
+      NSPropertyDescription *property = item[@"expression"] ?: entity.propertiesByName[keyPath];
+      if (!property) continue;   /* a property since removed */
       @try {
-        element = [[NSFetchIndexElementDescription alloc]
-            initWithProperty:property
-               collationType:[item[@"rtree"] boolValue] ? NSFetchIndexElementTypeRTree : NSFetchIndexElementTypeBinary];
+        element = [[NSFetchIndexElementDescription alloc] initWithProperty:property collationType:type];
       } @catch (NSException *exception) {
         [self failWith:[NSString stringWithFormat:@"%@: %@", row[@"name"], exception.reason]];
         return;
@@ -749,6 +778,8 @@ static BOOL MBValidatePredicate(id *value, NSError **error)
 - (BOOL)isComposite { return [self.attribute isKindOfClass:[NSCompositeAttributeDescription class]]; }
 
 - (NSArray *)compositeNames { return [_modelEditor compositeNames]; }
+
+- (BOOL)isCompositeElement { return NO; }
 
 - (NSString *)compositeName
 {
@@ -1980,8 +2011,15 @@ MB_FETCH_FLAG(returnsDistinctResults, setReturnsDistinctResults)
 {
   NSMutableArray *elements = [self.elements mutableCopy];
   if (index >= elements.count) return;
+  NSString *removed = [elements[index] name];
   [elements removeObjectAtIndex:index];
+  [_modelEditor beginEdit:@"Remove Element"];
   [self setElements:elements action:@"Remove Element"];
+  MBSelection *selection = _modelEditor.selection;
+  if (selection.kind == MBSelectionCompositeElement && [selection.name isEqualToString:_name] &&
+      [selection.elementName isEqualToString:removed])
+    _modelEditor.selection = [MBSelection compositeNamed:_name];
+  [_modelEditor endEdit];
 }
 
 - (BOOL)setName:(NSString *)name ofElementAtIndex:(NSUInteger)index
@@ -1999,7 +2037,13 @@ MB_FETCH_FLAG(returnsDistinctResults, setReturnsDistinctResults)
   NSAttributeDescription *renamed = MBAttributeLike(element, [element class]);
   renamed.name = name;
   elements[index] = renamed;
+  [_modelEditor beginEdit:@"Rename Element"];
   [self setElements:elements action:@"Rename Element"];
+  MBSelection *selection = _modelEditor.selection;
+  if (selection.kind == MBSelectionCompositeElement && [selection.name isEqualToString:_name] &&
+      [selection.elementName isEqualToString:element.name])
+    _modelEditor.selection = [MBSelection element:name ofCompositeNamed:_name];
+  [_modelEditor endEdit];
   return YES;
 }
 
@@ -2023,5 +2067,107 @@ MB_FETCH_FLAG(returnsDistinctResults, setReturnsDistinctResults)
   [self setElements:elements action:@"Edit Element"];
   return YES;
 }
+
+@end
+
+/* ---------------------------------------------------------------- */
+
+@implementation MBCompositeElementEditor {
+  NSString *_compositeName;
+  NSString *_elementName;
+}
+
++ (instancetype)editorForElementNamed:(NSString *)name
+                     ofCompositeNamed:(NSString *)compositeName
+                          modelEditor:(MBModelEditor *)modelEditor
+{
+  if (!name || !compositeName) return nil;
+  for (NSAttributeDescription *element in modelEditor.composites[compositeName])
+    if ([element.name isEqualToString:name]) {
+      MBCompositeElementEditor *editor = [[self alloc] init];
+      editor->_modelEditor = modelEditor;
+      editor->_compositeName = [compositeName copy];
+      editor->_elementName = [name copy];
+      return editor;
+    }
+  return nil;
+}
+
+- (BOOL)editsSameAs:(MBEditor *)editor
+{
+  if (![editor isKindOfClass:[MBCompositeElementEditor class]] || editor->_modelEditor != _modelEditor) return NO;
+  MBCompositeElementEditor *other = (MBCompositeElementEditor *)editor;
+  return [other->_compositeName isEqualToString:_compositeName] && [other->_elementName isEqualToString:_elementName];
+}
+
+- (NSString *)compositeOwnerName { return _compositeName; }
+- (BOOL)isCompositeElement { return YES; }
+- (NSEntityDescription *)entity { return nil; }
+
+- (NSAttributeDescription *)attribute
+{
+  for (NSAttributeDescription *element in _modelEditor.composites[_compositeName])
+    if ([element.name isEqualToString:_elementName]) return element;
+  return nil;
+}
+
+- (NSString *)editActionName { return @"Edit Element"; }
+
+/* Changed where it is: what is made from its composite follows. */
+- (void)noteEdited
+{
+  [_modelEditor syncCompositeAttributes];
+  [super noteEdited];
+}
+
+- (MBCompositeEditor *)compositeEditor
+{
+  return [MBCompositeEditor editorForCompositeNamed:_compositeName modelEditor:_modelEditor];
+}
+
+- (NSUInteger)elementIndex
+{
+  return [[_modelEditor.composites[_compositeName] valueForKey:@"name"] indexOfObject:_elementName];
+}
+
+- (NSString *)name { return _elementName; }
+
+/* As the composite's page renames it; the selection follows. */
+- (void)setName:(NSString *)name
+{
+  name = MBTrimmed(name);
+  NSUInteger index = [self elementIndex];
+  if (!name.length || [name isEqualToString:_elementName] || index == NSNotFound) return;
+  /* Named so before the rename tells the inspector, which keeps this
+     editor only while it edits the element now selected. */
+  MBCompositeEditor *composite = [self compositeEditor];
+  NSString *old = _elementName;
+  _elementName = [name copy];
+  if (![composite setName:name ofElementAtIndex:index]) {
+    _elementName = old;
+    _lastError = composite.lastError;
+  }
+}
+
+- (BOOL)validateName:(id *)value error:(NSError **)error
+{
+  return MBValidateName(value, _elementName, [_modelEditor.composites[_compositeName] valueForKey:@"name"], @"element", error);
+}
+
+- (NSArray *)typeNames { return [self compositeEditor].elementTypeNames; }
+
+- (void)setTypeName:(NSString *)typeName
+{
+  NSUInteger index = [self elementIndex];
+  if (index == NSNotFound) return;
+  MBCompositeEditor *composite = [self compositeEditor];
+  if (![composite setTypeName:typeName ofElementAtIndex:index]) _lastError = composite.lastError;
+}
+
+/* None of these is an element's. */
+- (void)setTransient:(BOOL)transient { (void)transient; }
+- (void)setDerivationString:(NSString *)string { (void)string; }
+- (void)setCompositeName:(NSString *)compositeName { (void)compositeName; }
+- (void)replaceWithType:(NSAttributeType)type { (void)type; }
 
 @end

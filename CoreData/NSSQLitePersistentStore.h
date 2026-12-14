@@ -68,6 +68,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     /* The Z_ENT values of each entity and its subentities, as SQL ("3, 4"),
        by entity name (see -_onlyRowsOfEntity:column:). */
     NSMutableDictionary *_entityIDLists;
+
+    /* Whether the R-tree of each R-tree fetch index is in the database,
+       by its name (see -_rtreeConditionForPredicate:entity:). */
+    NSMutableDictionary *_rtreeTables;
 }
 
 @end

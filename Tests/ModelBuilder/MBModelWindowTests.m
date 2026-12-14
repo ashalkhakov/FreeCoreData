@@ -705,6 +705,33 @@ static NSMenuItem *MBItemNamed(NSString *action)
   XCTAssertEqual([table numberOfRows], 0);
 }
 
+/* An element picked on its composite's page is inspected as an attribute
+   is, without what is no element's. */
+- (void)testAnElementPickedIsInspected
+{
+  [_window.sourceListController addComposite:nil];
+  NSTableView *table = self.detail.compositeElementTable;
+  MBClickSegment(self.detail.compositeElementSegmentedControl, 0);
+  [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+  XCTAssertEqualObjects(self.editor.selection, [MBSelection element:@"attribute" ofCompositeNamed:@"Composite"]);
+  XCTAssertEqualObjects([[self.inspector.inspectorKindTabView selectedTabViewItem] label], @"Attribute Inspector");
+  XCTAssertEqualObjects(self.inspector.attributeNameField.stringValue, @"attribute");
+  XCTAssertTrue(self.inspector.derivedCheckbox.isHidden);
+  XCTAssertFalse([[self.inspector.attributeTypePopup itemTitles] containsObject:@"Composite"]);
+  [self type:@"label" in:self.inspector.attributeNameField];
+  XCTAssertEqualObjects([[self.editor.composites[@"Composite"] firstObject] name], @"label");
+  XCTAssertEqualObjects(self.editor.selection, [MBSelection element:@"label" ofCompositeNamed:@"Composite"]);
+  XCTAssertEqual(table.selectedRow, 0);
+
+  [table deselectAll:nil];
+  XCTAssertEqualObjects(self.editor.selection, [MBSelection compositeNamed:@"Composite"]);
+  XCTAssertEqualObjects([[self.inspector.inspectorKindTabView selectedTabViewItem] label], @"Composite Inspector");
+
+  [self selectSourceItemNamed:@"Thing"];
+  [self selectAttributeRow:0];
+  XCTAssertFalse(self.inspector.derivedCheckbox.isHidden, @"an attribute's");
+}
+
 - (void)testAnAttributeTypedCompositeChoosesItsCompositeOnItsTypesPage
 {
   [self.editor addCompositeNamedLike:@"Location"];
