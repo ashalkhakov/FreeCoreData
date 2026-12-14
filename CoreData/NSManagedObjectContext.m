@@ -3179,11 +3179,16 @@ static NSDictionary *CDSnapshotOfNode(NSIncrementalStoreNode *node,NSEntityDescr
 /* As Apple's: once the save is told, the objects it deleted have no
    context - an object's context going nil is how one tells it is gone -
    and are no longer its registered objects, held or not. */
+/* A saved deletion's object is let go of, and is no change of the
+   context's: the save emptied its relationships, which counted it as
+   updated, but nothing is told of after the save, as on Apple. */
 -(void)_detachSavedDeletions:(NSSet *)deleted {
    for(NSManagedObject *object in deleted)
     if([object managedObjectContext]==self){
      [_registeredObjects removeObject:object];
      [_retainedObjects removeObject:object];
+     [_updatedObjects removeObject:object];
+     [_pendingUpdatedObjects removeObject:object];
      [object _setManagedObjectContext:nil];
     }
 }
