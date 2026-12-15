@@ -4904,10 +4904,14 @@ static NSUUID *CDSQLUUID(NSString *string)
     [self assertBagPredicate:@"name BEGINSWITH 's' AND ANY counts < 0" arguments:nil translated:YES inContext:context];
     [self assertBagPredicate:@"ANY tags == 'a' OR ANY flags == NO" arguments:nil translated:YES inContext:context];
 
-    /* A SUBQUERY over no array at all counts nil, as Apple's Foundation
-       has it, which only != holds for (gnustep-base counts 0 there). */
+    /* A SUBQUERY over no array at all counts nil, as Foundation has it in
+       memory: != 0 holds for it, == 0 and < 1 do not, == nil does. */
     XCTAssertEqualObjects(CDSQLNamesOf([self bagsWithPredicate:[NSPredicate predicateWithFormat:@"SUBQUERY(tags, $t, $t != 'a').@count != 0"] inContext:context]),
                           (@[ @"absent", @"mixed", @"several" ]));
+    for (NSString *format in @[ @"SUBQUERY(tags, $t, $t != 'a').@count != 0", @"SUBQUERY(tags, $t, $t != 'a').@count == 0",
+                                @"SUBQUERY(tags, $t, $t != 'a').@count < 1" ])
+        [self assertBagPredicate:format arguments:nil translated:YES inContext:context];
+    [self assertBagPredicate:@"SUBQUERY(tags, $t, $t != 'a').@count == nil" arguments:nil translated:NO inContext:context];
 
     NSFetchRequest *count = [NSFetchRequest fetchRequestWithEntityName:@"Bag"];
     [count setPredicate:[NSPredicate predicateWithFormat:@"ANY tags BEGINSWITH 'a'"]];
