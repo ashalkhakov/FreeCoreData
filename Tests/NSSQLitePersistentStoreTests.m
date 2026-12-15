@@ -3456,10 +3456,14 @@ static NSArray *namesOfBags(NSArray *bags)
     [self assertBagPredicate:@"%@ IN ids" arguments:@[ [[NSUUID alloc] initWithUUIDString:@"F0000000-0000-0000-0000-000000000000"] ] translated:YES inContext:context];
     [self assertBagPredicate:@"name BEGINSWITH 's' AND ANY counts < 0" arguments:nil translated:YES inContext:context];
 
-    /* A SUBQUERY over no array at all counts nil, as Apple's Foundation
-       has it, which only != holds for (gnustep-base counts 0 there). */
+    /* A SUBQUERY over no array at all counts nil, as Foundation has it in
+       memory: != 0 holds for it, == 0 and < 1 do not, == nil does. */
     XCTAssertEqualObjects(namesOfBags([self fetchEntityNamed:@"Bag" inContext:context predicate:[NSPredicate predicateWithFormat:@"SUBQUERY(tags, $t, $t != 'a').@count != 0"] sortDescriptors:nil]),
                           (@[ @"absent", @"mixed", @"several" ]));
+    for (NSString *format in @[ @"SUBQUERY(tags, $t, $t != 'a').@count != 0", @"SUBQUERY(tags, $t, $t != 'a').@count == 0",
+                                @"SUBQUERY(tags, $t, $t != 'a').@count < 1" ])
+        [self assertBagPredicate:format arguments:nil translated:YES inContext:context];
+    [self assertBagPredicate:@"SUBQUERY(tags, $t, $t != 'a').@count == nil" arguments:nil translated:NO inContext:context];
 
     /* What SQLite cannot say exactly stays in memory: decimals, which it
        keeps as text; a comparison with nil, which the frameworks answer
