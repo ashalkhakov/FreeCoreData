@@ -431,9 +431,10 @@ static const char **postgresParameterValues(NSArray *parameters){
    return [NSString stringWithFormat:@"%@ ~ %@",column,placeholder];
 }
 
-/* NSString's -compare: orders by code point.  A database created with a
-   language collation (en_US.utf8, say) orders "alan" before "Grace"
-   instead, so an ordered comparison on text asks for the C collation. */
+/* Core Data's SQLite store orders text by code point (not as -compare:
+   orders it in memory).  A database created with a language collation
+   (en_US.utf8, say) orders "alan" before "Grace" instead, so an ordered
+   comparison on text asks for the C collation. */
 -(NSString *)codePointOrderedColumn:(NSString *)column isText:(BOOL)isText {
    if(!isText)
     return column;

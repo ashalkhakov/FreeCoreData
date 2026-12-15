@@ -370,6 +370,35 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
+/* Text is ordered by code point, sorted and compared, as Core Data's own
+   store orders it - not as -compare: orders it in memory, where a
+   precomposed é is e and an accent, before f, and a character past the
+   BMP is after one before it only by code point.  The SQL backends answer
+   the same (CDSQLStore's codePointOrderedColumn:isText:). */
+- (void)testTextIsOrderedByCodePoint
+{
+    NSManagedObjectContext *ctx = [self contextWithModel:VersioningTestModelV1()
+                                                 options:nil];
+    for (NSString *name in @[ @"z", @"é", @"f", @"\U0001F600", @"ａ", @"e", @"E" ]) {
+        NSManagedObject *employee = [NSEntityDescription insertNewObjectForEntityForName:@"Employee"
+                                                                  inManagedObjectContext:ctx];
+        [employee setValue:name forKey:@"name"];
+    }
+    NSError *error = nil;
+    XCTAssertTrue([ctx save:&error], @"save failed: %@", error);
+
+    NSManagedObjectContext *reopened = [self contextWithModel:VersioningTestModelV1() options:nil];
+    NSArray *sorted = [self fetchEntityNamed:@"Employee" inContext:reopened predicate:nil
+                             sortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]];
+    XCTAssertEqualObjects([sorted valueForKey:@"name"],
+                          (@[ @"E", @"e", @"f", @"z", @"é", @"ａ", @"\U0001F600" ]));
+
+    NSArray *before = [self fetchEntityNamed:@"Employee" inContext:reopened
+                                   predicate:[NSPredicate predicateWithFormat:@"name < 'f'"]
+                             sortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]];
+    XCTAssertEqualObjects([before valueForKey:@"name"], (@[ @"E", @"e" ]));
+}
+
 - (void)testUpdateAndDeletePersistAcrossReopen
 {
     [self populateStore];

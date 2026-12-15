@@ -4036,7 +4036,8 @@ static NSString * const CDSQLOuterAlias=@"t0";
     else if(selectorName!=nil && ![selectorName isEqualToString:@"compare:"])
      return nil;
 
-    /* Both orderings are code-point orderings, as NSString's are. */
+    /* Both orderings are code-point orderings, as Core Data's SQLite
+       store's are (not as -compare: orders in memory). */
     term=[self codePointOrderedColumn:term isText:([(NSAttributeDescription *)property attributeType]==NSStringAttributeType)];
 
     [terms addObject:[self _orderTerm:term ascending:[descriptor ascending]]];

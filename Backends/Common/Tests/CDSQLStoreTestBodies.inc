@@ -311,6 +311,30 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     XCTAssertEqualObjects([[page firstObject] valueForKey:@"name"], @"alan");
 }
 
+/* Text is ordered by code point, sorted and compared, as Core Data's
+   SQLite store orders it: a precomposed é after z, a character past the
+   BMP after one before it. */
+- (void)testTextIsOrderedByCodePoint
+{
+    if (![self databaseAvailable]) return;
+
+    for (NSString *name in @[ @"z", @"é", @"f", @"\U0001F600", @"ａ", @"e", @"E" ])
+        [self insertPersonNamed:name age:1];
+    if (![self save]) return;
+
+    NSManagedObjectContext *reopened = [self newContext];
+    NSArray *sorted = [self fetchPeopleWithPredicate:nil
+                                     sortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]
+                                             context:reopened];
+    XCTAssertEqualObjects([sorted valueForKey:@"name"],
+                          (@[ @"E", @"e", @"f", @"z", @"é", @"ａ", @"\U0001F600" ]));
+
+    NSArray *before = [self fetchPeopleWithPredicate:[NSPredicate predicateWithFormat:@"name < 'f'"]
+                                     sortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]
+                                             context:reopened];
+    XCTAssertEqualObjects([before valueForKey:@"name"], (@[ @"E", @"e" ]));
+}
+
 static NSInteger CDCompareUUIDBytes(id a, id b, void *unused)
 {
     uuid_t x, y;

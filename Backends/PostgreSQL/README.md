@@ -107,8 +107,9 @@ Three differences from the SQLite store are worth knowing about:
   cannot be handed the same key.
 - **Opening is serialized** by the advisory lock described above, where the
   SQLite store relies on the file lock it gets for free.
-- **Ordering is forced to the C collation.**  `NSString`'s `-compare:` orders
-  by code point, which is what SQLite's default BINARY collation does; a
+- **Ordering is forced to the C collation.**  Core Data's SQLite store orders
+  text by code point, as SQLite's default BINARY collation does (in memory
+  `-compare:` puts `é` before `f`; the store puts it after `z`); a
   PostgreSQL database created with a language collation would sort `alan`
   before `Grace`.  Every ordered comparison and `ORDER BY` on a text column
   therefore asks for `COLLATE "C"` explicitly.
