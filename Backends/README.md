@@ -146,7 +146,8 @@ And they ask inside it, in the statement, for these forms:
   `NONE tags ...`;
 - `'x' IN tags` and `tags CONTAINS 'x'`, which for an array are both
   membership;
-- `tags.@count` and `SUBQUERY(tags, $t, <$t compared with constants>).@count`.
+- `tags.@count` and `SUBQUERY(tags, $t, <$t compared with constants>).@count`,
+  or the same as a function: `count:(tags)`, `count:(SUBQUERY(...))`.
 
 The meaning is NSPredicate's in memory, as Apple's Foundation evaluates it,
 which is not always SQL's: `!=` holds for a `null` element (and so it is
