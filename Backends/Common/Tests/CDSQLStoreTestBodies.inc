@@ -2905,6 +2905,142 @@ static NSManagedObjectModel *CDDefaultsModel(BOOL second)
 }
 
 
+static NSArray *CDSQLNamesOf(NSArray *objects)
+{
+    return [[objects valueForKey:@"name"] sortedArrayUsingSelector:@selector(compare:)];
+}
+
+/* count:(employees) and count:(SUBQUERY(employees, $e, ...)), compared
+   with a number: the function over the collection, which is how ODataKit
+   writes an OData any(), all() or $count, rather than the key path's
+   @count. */
+static NSPredicate *CDSQLCountFunction(NSString *collection, NSString *format, NSPredicateOperatorType operator, NSNumber *number)
+{
+    NSExpression *counted = [NSExpression expressionForKeyPath:collection];
+
+    if (format != nil)
+        counted = [NSExpression expressionForSubquery:counted usingIteratorVariable:@"e"
+                                            predicate:[NSPredicate predicateWithFormat:format]];
+
+    return [NSComparisonPredicate predicateWithLeftExpression:[NSExpression expressionForFunction:@"count:" arguments:@[ counted ]]
+                                              rightExpression:[NSExpression expressionForConstantValue:number]
+                                                     modifier:NSDirectPredicateModifier
+                                                         type:operator
+                                                      options:0];
+}
+
+- (void)assertEntity:(NSString *)name predicate:(NSPredicate *)predicate answers:(NSArray *)expected
+          translated:(BOOL)translated inContext:(NSManagedObjectContext *)context
+{
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:name];
+    [fetch setPredicate:predicate];
+
+    id store = [[[context persistentStoreCoordinator] persistentStores] firstObject];
+    XCTAssertEqual([store _answersFetchRequestInDatabase:fetch], translated, @"%@", predicate);
+    if (expected == nil) return;
+
+    NSError *error = nil;
+    NSArray *found = [context executeFetchRequest:fetch error:&error];
+    XCTAssertNotNil(found, @"%@: %@", predicate, error);
+    XCTAssertEqualObjects(CDSQLNamesOf(found), expected, @"%@", predicate);
+}
+
+/* Both spellings of a count are the database's to answer, and give what
+   the predicate does in memory. */
+- (void)testCountFunctionsOfARelationship
+{
+    if (![self databaseAvailable]) return;
+
+    for (NSString *name in @[ @"Empty", @"Mixed", @"Seniors" ]) {
+        NSManagedObject *company = [NSEntityDescription insertNewObjectForEntityForName:@"Company" inManagedObjectContext:self.context];
+        [company setValue:name forKey:@"name"];
+        if ([name isEqualToString:@"Mixed"]) {
+            [[self insertPersonNamed:@"Ada" age:36] setValue:company forKey:@"employer"];
+            [[self insertPersonNamed:@"Joan" age:44] setValue:company forKey:@"employer"];
+        }
+        if ([name isEqualToString:@"Seniors"]) {
+            [[self insertPersonNamed:@"Grace" age:45] setValue:company forKey:@"employer"];
+            [[self insertPersonNamed:@"alan" age:41] setValue:company forKey:@"employer"];
+        }
+    }
+    NSManagedObject *idle = [self insertPersonNamed:@"Idle" age:30];
+    NSManagedObject *loner = [self insertPersonNamed:@"Loner" age:50];
+    [idle setValue:[NSSet setWithObject:loner] forKey:@"friends"];
+    if (![self save]) return;
+
+    NSManagedObjectContext *context = [self newContext];
+    NSArray *companies = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Company"] error:NULL];
+    NSArray *formats = @[ [NSNull null], @"$e.age > 40", @"$e.age != nil AND $e.age > 40", @"NOT ($e.age != nil AND $e.age > 40)",
+                          @"$e.name == 'Ada' OR $e.name BEGINSWITH 'G'", @"$e.name IN {'alan', 'Joan'}", @"$e.age > 100" ];
+    NSPredicateOperatorType operators[] = { NSEqualToPredicateOperatorType, NSNotEqualToPredicateOperatorType, NSLessThanPredicateOperatorType,
+                                            NSLessThanOrEqualToPredicateOperatorType, NSGreaterThanPredicateOperatorType,
+                                            NSGreaterThanOrEqualToPredicateOperatorType };
+
+    for (id each in formats)
+        for (NSUInteger i = 0; i < sizeof(operators) / sizeof(operators[0]); i++)
+            for (NSNumber *number in @[ @0, @1, @2 ]) {
+                NSPredicate *predicate = CDSQLCountFunction(@"employees", each == [NSNull null] ? nil : each, operators[i], number);
+
+                [self assertEntity:@"Company" predicate:predicate answers:CDSQLNamesOf([companies filteredArrayUsingPredicate:predicate])
+                        translated:YES inContext:context];
+            }
+
+    /* Through a join table, and to the same entity. */
+    [self assertEntity:@"Person" predicate:CDSQLCountFunction(@"friends", @"$e.age > 40", NSGreaterThanPredicateOperatorType, @0)
+               answers:@[ @"Idle" ] translated:YES inContext:context];
+    [self assertEntity:@"Person" predicate:CDSQLCountFunction(@"friendOf", nil, NSGreaterThanPredicateOperatorType, @0)
+               answers:@[ @"Loner" ] translated:YES inContext:context];
+
+    /* The number on the left. */
+    NSComparisonPredicate *counted = (NSComparisonPredicate *)CDSQLCountFunction(@"employees", @"$e.age > 40", NSGreaterThanPredicateOperatorType, @1);
+    [self assertEntity:@"Company"
+             predicate:[NSComparisonPredicate predicateWithLeftExpression:[counted rightExpression] rightExpression:[counted leftExpression]
+                                                                 modifier:NSDirectPredicateModifier type:NSLessThanPredicateOperatorType options:0]
+               answers:@[ @"Seniors" ] translated:YES inContext:context];
+}
+
+/* What a count is compared with, and what it is reached through, are taken
+   as they are in memory: a number that is not whole is not cut short, and
+   the count through a to-one that is not set is nil, which no number but
+   != holds for. */
+- (void)testCountsAreComparedAsInMemory
+{
+    if (![self databaseAvailable]) return;
+
+    NSManagedObject *acme = [NSEntityDescription insertNewObjectForEntityForName:@"Company" inManagedObjectContext:self.context];
+    [acme setValue:@"Acme" forKey:@"name"];
+    NSManagedObject *alone = [NSEntityDescription insertNewObjectForEntityForName:@"Company" inManagedObjectContext:self.context];
+    [alone setValue:@"Alone" forKey:@"name"];
+    [[self insertPersonNamed:@"Ada" age:36] setValue:acme forKey:@"employer"];
+    [[self insertPersonNamed:@"Grace" age:45] setValue:acme forKey:@"employer"];
+    [[self insertPersonNamed:@"Joan" age:44] setValue:alone forKey:@"employer"];
+    [self insertPersonNamed:@"Idle" age:30];
+    if (![self save]) return;
+
+    NSManagedObjectContext *context = [self newContext];
+    NSPredicate *(^format)(NSString *) = ^(NSString *text) { return [NSPredicate predicateWithFormat:text]; };
+
+    [self assertEntity:@"Company" predicate:format(@"employees.@count < 1.5") answers:@[ @"Alone" ] translated:YES inContext:context];
+    [self assertEntity:@"Company" predicate:format(@"employees.@count == 1.5") answers:@[] translated:YES inContext:context];
+    [self assertEntity:@"Company" predicate:format(@"employees.@count == 1.0") answers:@[ @"Alone" ] translated:YES inContext:context];
+
+    [self assertEntity:@"Person" predicate:format(@"employer.employees.@count == 2") answers:@[ @"Ada", @"Grace" ] translated:YES inContext:context];
+    [self assertEntity:@"Person" predicate:format(@"employer.employees.@count < 2") answers:@[ @"Joan" ] translated:YES inContext:context];
+    [self assertEntity:@"Person" predicate:format(@"employer.employees.@count == 0") answers:@[] translated:YES inContext:context];
+    [self assertEntity:@"Person" predicate:format(@"employer.employees.@count != 2") answers:@[ @"Idle", @"Joan" ] translated:YES inContext:context];
+    [self assertEntity:@"Person" predicate:format(@"SUBQUERY(employer.employees, $e, $e.age > 40).@count == 0") answers:@[] translated:YES inContext:context];
+
+    /* As ODataKit asks it: of those there are. */
+    NSPredicate *none = CDSQLCountFunction(@"employer.employees", @"$e.age > 44", NSEqualToPredicateOperatorType, @0);
+    [self assertEntity:@"Person" predicate:[NSCompoundPredicate andPredicateWithSubpredicates:@[ format(@"employer != nil"), none ]]
+               answers:@[ @"Joan" ] translated:YES inContext:context];
+
+    /* Across another to-many, the function counts the collections. */
+    [self assertEntity:@"Company" predicate:CDSQLCountFunction(@"employees.friends", nil, NSGreaterThanPredicateOperatorType, @0)
+               answers:nil translated:NO inContext:context];
+}
+
+
 /* Sorting on a value that lives in another table: the store joins it in
    rather than sorting in memory, and a row with nothing related still
    sorts - which is why the join is a LEFT one. */
@@ -4750,11 +4886,6 @@ static NSManagedObjectModel *CDSQLArrayModel(BOOL marked)
     NSArray *result = [context executeFetchRequest:fetch error:&error];
     XCTAssertNotNil(result, @"%@: %@", predicate, error);
     return result;
-}
-
-static NSArray *CDSQLNamesOf(NSArray *objects)
-{
-    return [[objects valueForKey:@"name"] sortedArrayUsingSelector:@selector(compare:)];
 }
 
 /* What a fetch with the predicate answers is what the predicate holds for

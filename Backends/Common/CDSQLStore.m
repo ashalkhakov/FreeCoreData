@@ -3156,16 +3156,17 @@ static NSString * const CDSQLOuterAlias=@"t0";
 /* ------------------------------------------------------------------ */
 
 /* "how many related rows are there" is a question SQL answers directly, as
-   a correlated COUNT.  Two spellings reach here:
+   a correlated COUNT.  These spellings reach here:
  
      employees.@count > 2
      SUBQUERY(employees, $e, $e.age > 40).@count > 0
+     count:(employees) > 2
+     count:(SUBQUERY(employees, $e, $e.age > 40)) > 0
  
-   The first is a key path ending in @count; the second is a function
-   expression over a subquery, and only Apple's Foundation can build one -
-   gnustep-base cannot parse SUBQUERY at all - so that half is written
-   defensively and simply does not fire where the framework cannot produce
-   it. */
+   The first is a key path ending in @count.  The second is an expression
+   over a subquery that each Foundation builds in its own way, so it is
+   read defensively.  The last two are the function count:, which is how
+   ODataKit writes an OData any(), all() or $count. */
 
 /* The key path an expression names relative to a subquery's variable, or
    nil: $e.age is a valueForKeyPath: function over the variable. */
@@ -3344,6 +3345,34 @@ static NSString * const CDSQLOuterAlias=@"t0";
                                      [where componentsJoinedByString:@" AND "]];
 }
 
+/* Whether the to-ones a counted key path goes through are all set, as an
+   EXISTS over the rows they reach; nil for one that goes through none, or
+   that crosses a to-many on the way. */
+-(NSString *)_ownerExistsForKeyPath:(NSString *)keyPath entity:(NSEntityDescription *)entity crossedToMany:(BOOL *)crossedToMany {
+   NSArray *segments=[keyPath componentsSeparatedByString:@"."];
+
+   *crossedToMany=NO;
+   if([segments count]<2)
+    return nil;
+
+   NSMutableArray *from=[NSMutableArray array];
+   NSMutableArray *where=[NSMutableArray array];
+
+   if([self _joinChainForSegments:[segments subarrayWithRange:NSMakeRange(0,[segments count]-1)]
+                           entity:entity
+                       outerTable:CDSQLOuterAlias
+                           prefix:@"o"
+                             from:from
+                            where:where
+                       lastEntity:NULL
+                    crossedToMany:crossedToMany]==nil || *crossedToMany)
+    return nil;
+
+   return [NSString stringWithFormat:@"EXISTS (SELECT 1 FROM %@ WHERE %@)",
+                                     [from componentsJoinedByString:@", "],
+                                     [where componentsJoinedByString:@" AND "]];
+}
+
 /* The left-hand side of a comparison, when it counts a relationship: the
    key path walked, and the subquery's variable and predicate when it came
    from SUBQUERY(...).  Answers NO when this is not a count at all. */
@@ -3396,15 +3425,27 @@ static NSString * const CDSQLOuterAlias=@"t0";
    }
 
    @try {
-    if(![[expression function] isEqualToString:@"valueForKeyPath:"])
+    NSArray      *arguments=[expression arguments];
+    NSExpression *operand=nil;
+
+    if([arguments count]!=1)
      return NO;
 
-    NSArray *arguments=[expression arguments];
+    if([[expression function] isEqualToString:@"count:"]){
+     operand=[arguments objectAtIndex:0];
 
-    if([arguments count]!=1 || ![[[arguments objectAtIndex:0] description] isEqualToString:@"@count"])
-     return NO;
+     if([operand expressionType]==NSKeyPathExpressionType){
+      *keyPath=[operand keyPath];
 
-    NSExpression *operand=[expression operand];
+      return YES;
+     }
+    }
+    else {
+     if(![[expression function] isEqualToString:@"valueForKeyPath:"] || ![[[arguments objectAtIndex:0] description] isEqualToString:@"@count"])
+      return NO;
+
+     operand=[expression operand];
+    }
 
     if(operand==nil || [operand expressionType]!=NSSubqueryExpressionType)
      return NO;
@@ -3558,10 +3599,15 @@ static NSString * const CDSQLOuterAlias=@"t0";
     }
    }
 
+   NSString    *countedKeyPath=nil;
+   NSString    *countVariable=nil;
+   NSPredicate *countPredicate=nil;
+
    /* Normalize to <keypath> <operator> <constant>, flipping the operator
       when the predicate was written the other way around. */
    if([lhs expressionType]==NSConstantValueExpressionType &&
-      ([rhs expressionType]==NSKeyPathExpressionType || isDistanceExpression(rhs))){
+      ([rhs expressionType]==NSKeyPathExpressionType || isDistanceExpression(rhs) ||
+       [self _countedKeyPathOfExpression:rhs keyPath:&countedKeyPath variable:&countVariable predicate:&countPredicate])){
     NSExpression *swap=lhs; lhs=rhs; rhs=swap;
 
     switch(operator){
@@ -3587,14 +3633,17 @@ static NSString * const CDSQLOuterAlias=@"t0";
       untranslatable. */
    /* A count of related rows, compared against a number. */
    {
-    NSString    *countedKeyPath=nil;
-    NSString    *countVariable=nil;
-    NSPredicate *countPredicate=nil;
-
     if([self _countedKeyPathOfExpression:lhs keyPath:&countedKeyPath variable:&countVariable predicate:&countPredicate]){
      id count=resolvedConstantValue([rhs constantValue]);
 
      if([rhs expressionType]!=NSConstantValueExpressionType || ![count isKindOfClass:[NSNumber class]])
+      return nil;
+
+     /* One that is not whole is not cut short: a count is less than 1.5
+        when it is 1. */
+     NSString *number=([count doubleValue]==(double)[count longLongValue])?[NSString stringWithFormat:@"%lld",[count longLongValue]]:sqlDoubleLiteral([count doubleValue]);
+
+     if(number==nil)
       return nil;
 
      NSString *operatorSQL=nil;
@@ -3629,9 +3678,17 @@ static NSString * const CDSQLOuterAlias=@"t0";
        return nil;
       }
       if(operator==NSNotEqualToPredicateOperatorType)
-       return [NSString stringWithFormat:@"COALESCE(%@ <> %lld, TRUE)",subquery,[count longLongValue]];
-      return [NSString stringWithFormat:@"%@ %@ %lld",subquery,operatorSQL,[count longLongValue]];
+       return [NSString stringWithFormat:@"COALESCE(%@ <> %@, TRUE)",subquery,number];
+      return [NSString stringWithFormat:@"%@ %@ %@",subquery,operatorSQL,number];
      }
+
+     /* count: of a key path that crosses a to-many on the way counts the
+        collections it finds, not the rows in them. */
+     BOOL      crossedToMany=NO;
+     NSString *ownerExists=[self _ownerExistsForKeyPath:countedKeyPath entity:entity crossedToMany:&crossedToMany];
+
+     if(crossedToMany && [lhs expressionType]==NSFunctionExpressionType && [[lhs function] isEqualToString:@"count:"])
+      return nil;
 
      subquery=[self _countSubqueryForKeyPath:countedKeyPath entity:entity variable:countVariable innerPredicate:countPredicate bindings:bindings];
 
@@ -3642,7 +3699,17 @@ static NSString * const CDSQLOuterAlias=@"t0";
      }
 
      /* The count is a number of this store's own making, not user text. */
-     return [NSString stringWithFormat:@"%@ %@ %lld",subquery,operatorSQL,[count longLongValue]];
+     NSString *clause=[NSString stringWithFormat:@"%@ %@ %@",subquery,operatorSQL,number];
+
+     if(ownerExists==nil)
+      return clause;
+
+     /* Reached through a to-one that is not set, the count is nil, which
+        no number but != holds for. */
+     if(operator==NSNotEqualToPredicateOperatorType)
+      return [NSString stringWithFormat:@"(NOT %@ OR %@)",ownerExists,clause];
+
+     return [NSString stringWithFormat:@"(%@ AND %@)",ownerExists,clause];
     }
    }
 
