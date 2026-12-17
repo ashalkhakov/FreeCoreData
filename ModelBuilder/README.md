@@ -49,6 +49,41 @@ edited version is checked, the current one marked), **Validate**
 warnings), **Compile to momd** and **Remove Entity**.  The window title
 shows the edited version.
 
+## The graph
+
+The centre has two styles, as Xcode's had: **Table** (the pages above)
+and **Graph**, picked in the bottom bar or under Model > Editor Style;
+the last one picked is kept for the next window.  The graph draws the
+model version as a UML class diagram with
+[DiagramKit](https://github.com/ashalkhakov/DiagramKit):
+
+- an entity is a class box — its name ({abstract} under it when it is),
+  then a row per attribute it declares: `name : Type`, `[0..1]` when it
+  is optional, `/` before a derived one's name, a composite's or a
+  transformable's class name as its type;
+- a relationship and its inverse are one line, each end with its role
+  name and multiplicity (`1`, `0..1`, `*`, `1..*`, `2..5`, `{ordered}`);
+  a relationship without an inverse has an open arrow at its
+  destination, and a cascade delete rule a filled diamond at the end
+  that owns;
+- a sub-entity points at its parent with a hollow triangle.
+
+Clicking a box, a row or a line selects the entity, attribute or
+relationship in the source list and the inspector, and selecting there
+shows it on the graph.  Boxes are dragged (one undo step, kept in the
+file's `<elements>`, where Xcode keeps them); a box the file has no
+place for is laid out beside the boxes it is linked to, and **Arrange**
+lays them all out again, parents above their children.  Double-clicking
+a box's name renames the entity in place, double-clicking nothing adds
+an entity there, and each part's menu adds attributes and
+relationships, renames and deletes; Delete removes what is selected.
+The toolbar zooms, prints, and exports the graph as PDF, PNG or SVG.
+
+`MBDiagram` is the diagram (boxes, lines, where each goes, what is at a
+point, drawing on any DiagramKit surface); `MBDiagramViewController`
+shows it in `MBDiagram.xib`'s canvas and turns what is done there into
+`MBModelEditor` edits.  `docs/DESIGN.md` has their cards.
+
 ## What it edits
 
 - Entity name, class, parent, abstract, uniqueness constraints,
@@ -124,8 +159,11 @@ make
 openapp ./ModelBuilder.app
 ```
 
-`MainMenu.xib` and `MBDocumentWindow.xib` are the app's two nibs;
-both load through GSXib5.  The GNUstep fixes the app depends on (table
+`MainMenu.xib` and `MBDocumentWindow.xib` are the app's main nibs,
+with a XIB per part; all load through GSXib5.  The graph needs
+DiagramKit (`DIAGRAMKIT_VERSION` in `.github/pins.env`), installed in
+the GNUstep prefix; gnustep-release-actions' `deps.sh linux` puts the
+pinned release there.  The GNUstep fixes the app depends on (table
 column autoresizing in libs-gui, among others) are carried in
 [gnustep-patches](https://github.com/ashalkhakov/gnustep-patches) until
 they are upstream; CI and the releases build on the stack it publishes.
@@ -138,7 +176,9 @@ hooks in `.github/release/`.
 ## macOS
 
 Open `ModelBuilder/ModelBuilder.xcodeproj` and run the **ModelBuilder**
-scheme.  Tagged releases also publish a signed, notarized universal app,
+scheme.  It links Sparkle and DiagramKit from `.deps/` at the repository
+root, fetched at the versions `.github/pins.env` names by
+gnustep-release-actions' `scripts/deps.sh apple`.  Tagged releases also publish a signed, notarized universal app,
 which updates itself with Sparkle (ModelBuilder > Check for Updates…;
 `MBUpdater-Apple.m`; on GNUstep `MBUpdater.m` does nothing and the item is
 removed, the AppImage being updated by Gear Lever or AppImageUpdate). The app registers `.xcdatamodeld` / `.xcdatamodel` as document

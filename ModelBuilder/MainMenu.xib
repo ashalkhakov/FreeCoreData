@@ -150,6 +150,25 @@
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="S3"/>
+                            <!-- Xcode's Editor Style: the centre as tables or as a graph
+                                 (MBWindowController's -showEditorStyle:, by tag). -->
+                            <menuItem title="Editor Style" id="MSTYLE">
+                                <menu key="submenu" title="Editor Style" id="MSTYLES">
+                                    <items>
+                                        <menuItem title="Table" id="MSTYLE0">
+                                            <connections>
+                                                <action selector="showEditorStyle:" target="-1" id="ASTYLE0"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Graph" tag="1" id="MSTYLE1">
+                                            <connections>
+                                                <action selector="showEditorStyle:" target="-1" id="ASTYLE1"/>
+                                            </connections>
+                                        </menuItem>
+                                    </items>
+                                </menu>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="S4STYLE"/>
                             <menuItem title="Create NSManagedObject Subclass..." id="PPh-mD-m37">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>

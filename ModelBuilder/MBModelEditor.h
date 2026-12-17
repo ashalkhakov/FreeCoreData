@@ -87,6 +87,16 @@ NSAttributeDescription *MBAttributeLike(NSAttributeDescription *attribute, Class
    "height"} string values, preserved through the <elements> section. */
 @property (nonatomic, strong, readonly) NSMutableDictionary *entityLayouts;
 
+/* Entities placed on the diagram: each named entity's geometry (as in
+   entityLayouts; NSNull: none), a structural change that records the
+   geometry each had before, named by the edit around it. */
+- (void)placeEntities:(NSDictionary *)layouts;
+/* Geometry the diagram gave entities that had none it could use (none at
+   all, or the same place as another's): kept so that the file has it when
+   it is saved, and no edit (nothing to undo, no change told, the document
+   not marked edited). */
+- (void)keepLayouts:(NSDictionary *)layouts;
+
 /* The version as contents XML, and the version a contents XML describes
    (not an edit: nothing is recorded, and a failure changes nothing). */
 - (NSString *)contentsXML:(NSError **)error;
@@ -180,6 +190,8 @@ NSAttributeDescription *MBAttributeLike(NSAttributeDescription *attribute, Class
    fetch templates and subentity wiring in one step and a failed edit
    leaves the model unchanged. */
 - (NSString *)addEntity;                       /* returns the new name */
+/* The same, its box placed where @a layout says (as in entityLayouts). */
+- (NSString *)addEntityPlaced:(NSDictionary *)layout;
 - (BOOL)renameEntityNamed:(NSString *)name to:(NSString *)newName;
 - (BOOL)removeEntityNamed:(NSString *)name error:(NSError **)error;
 - (BOOL)setParentOfEntityNamed:(NSString *)entityName

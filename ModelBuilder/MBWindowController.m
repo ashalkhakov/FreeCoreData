@@ -8,6 +8,7 @@
 #import "MBSourceListViewController.h"
 #import "MBDetailViewController.h"
 #import "MBInspectorViewController.h"
+#import "MBDiagramViewController.h"
 #import "MBWindowSupport.h"
 #import <objc/runtime.h>
 
@@ -16,6 +17,8 @@
 static const CGFloat MBSidePaneMinimum = 160.0;
 static const CGFloat MBCenterPaneMinimum = 320.0;
 static const CGFloat MBInspectorMinimum = 260.0;
+
+NSString *const MBEditorStyleDefaultsKey = @"MBEditorStyle";
 
 @implementation MBWindowController {
   /* The window's three split views: the outer one (main area | inspector),
@@ -64,11 +67,15 @@ static const CGFloat MBInspectorMinimum = 260.0;
   _sourceListController = [[MBSourceListViewController alloc] init];
   _detailController = [[MBDetailViewController alloc] init];
   _inspectorController = [[MBInspectorViewController alloc] init];
+  _diagramController = [[MBDiagramViewController alloc] init];
   MBPlacePart(_sourceListController, self.sourceListHost);
   MBPlacePart(_detailController, self.detailHost);
+  MBPlacePart(_diagramController, self.detailHost);
   MBPlacePart(_inspectorController, self.inspectorHost);
 
   [self showModelEditor];
+  NSInteger style = [[NSUserDefaults standardUserDefaults] integerForKey:MBEditorStyleDefaultsKey];
+  [self showStyle:style == MBEditorStyleGraph ? MBEditorStyleGraph : MBEditorStyleTable];
 }
 
 #pragma mark - Window lifecycle
@@ -101,6 +108,7 @@ static const CGFloat MBInspectorMinimum = 260.0;
   _sourceListController.modelEditor = editor;
   _detailController.modelEditor = editor;
   _inspectorController.modelEditor = editor;
+  _diagramController.modelEditor = editor;
   if (editor) [self synchronizeWindowTitleWithDocumentName];
 }
 
@@ -144,6 +152,54 @@ static const CGFloat MBInspectorMinimum = 260.0;
 - (IBAction)propertySegmentClicked:(id)sender
 {
   [_detailController propertySegmentClicked:sender];
+}
+
+#pragma mark - Editor style
+
+/* One of the centre's two parts shown, the bar and the menu saying which. */
+- (void)showStyle:(MBEditorStyle)style
+{
+  _editorStyle = style;
+  BOOL graph = style == MBEditorStyleGraph;
+  _detailController.view.hidden = graph;
+  _diagramController.view.hidden = !graph;
+  self.editorStyleControl.selectedSegment = graph ? 1 : 0;
+  if (graph) {
+    [_diagramController.canvas reloadData];
+    [self.window makeFirstResponder:_diagramController.canvas];
+  }
+}
+
+- (void)setEditorStyle:(MBEditorStyle)style
+{
+  [self showStyle:style];
+  [[NSUserDefaults standardUserDefaults] setInteger:style forKey:MBEditorStyleDefaultsKey];
+}
+
+- (IBAction)editorStyleChanged:(id)sender
+{
+  self.editorStyle = [sender selectedSegment] == 1 ? MBEditorStyleGraph : MBEditorStyleTable;
+}
+
+- (IBAction)showEditorStyle:(id)sender
+{
+  self.editorStyle = [sender tag] == MBEditorStyleGraph ? MBEditorStyleGraph : MBEditorStyleTable;
+}
+
+/* The graph's Delete key: what is selected there.  The tables have their
+   own -/− for it, and Delete in a field is the field's. */
+- (IBAction)delete:(id)sender
+{
+  if (_editorStyle != MBEditorStyleGraph) {
+    NSBeep();
+    return;
+  }
+  switch (self.modelEditor.selection.kind) {
+    case MBSelectionEntity: [_sourceListController removeEntity:sender]; break;
+    case MBSelectionAttribute: [_detailController removeAttribute:sender]; break;
+    case MBSelectionRelationship: [_detailController removeRelationship:sender]; break;
+    default: NSBeep(); break;
+  }
 }
 
 - (IBAction)addEntity:(id)sender { [_sourceListController addEntity:sender]; }
@@ -225,6 +281,15 @@ static const CGFloat MBInspectorMinimum = 260.0;
   }
   if (sel_isEqual(action, @selector(compileModel:)))
     return self.modelDocument.fileURL != nil;
+  if (sel_isEqual(action, @selector(showEditorStyle:))) {
+    item.state = item.tag == _editorStyle ? NSOnState : NSOffState;
+    return YES;
+  }
+  if (sel_isEqual(action, @selector(delete:))) {
+    MBSelectionKind kind = self.modelEditor.selection.kind;
+    return _editorStyle == MBEditorStyleGraph &&
+           (kind == MBSelectionEntity || kind == MBSelectionAttribute || kind == MBSelectionRelationship);
+  }
   if ([_sourceListController respondsToSelector:action])
     return [_sourceListController validateMenuItem:item];
   if ([_detailController respondsToSelector:action])

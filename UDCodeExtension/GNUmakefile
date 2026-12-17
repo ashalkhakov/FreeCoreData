@@ -40,7 +40,9 @@ ModelBuilder_LIB_DIRS += -L../CoreData.framework/Versions/Current -L../CoreData.
 # Its own library: found from where the binary is. UDCode's own (UDCodeKit,
 # GNUstep's) are the running UDCode's: on Linux left for it, as UDCode's own
 # plug-ins leave them; a Windows DLL is linked against all it uses.
-ModelBuilder_BUNDLE_LIBS += -lCoreData -ldispatch
+# DiagramKit (the graph's) UDCode carries too, for its SQL diagrams; it is
+# linked, as UDCode's SQL plug-in links it.
+ModelBuilder_BUNDLE_LIBS += -lCoreData -ldispatch $(MODELBUILDER_LIBS)
 ifneq ($(OS),Windows_NT)
 ModelBuilder_LDFLAGS += -Wl,-rpath,'$$ORIGIN'
 else

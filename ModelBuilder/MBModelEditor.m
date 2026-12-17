@@ -213,10 +213,8 @@ static BOOL MBSameString(NSString *a, NSString *b)
 
 - (NSArray *)sortedEntities
 {
-  return [self.model.entities sortedArrayUsingComparator:
-      ^NSComparisonResult(NSEntityDescription *a, NSEntityDescription *b) {
-        return [a.name compare:b.name];
-      }];
+  return [self.model.entities sortedArrayUsingDescriptors:
+      @[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]];
 }
 
 - (NSArray *)configurationNames
@@ -265,6 +263,29 @@ static NSMutableDictionary *layoutsFromContentsXML(NSString *xml)
   _composites = [composites copy];
   [self noteModelChanged];
   return YES;
+}
+
+- (void)placeEntities:(NSDictionary *)layouts
+{
+  if (!layouts.count) return;
+  [self beginEdit:nil];
+  NSMutableDictionary *previous = [NSMutableDictionary dictionary];
+  for (NSString *name in layouts) {
+    previous[name] = [_entityLayouts[name] copy] ?: [NSNull null];
+    id layout = layouts[name];
+    if (layout == [NSNull null]) [_entityLayouts removeObjectForKey:name];
+    else _entityLayouts[name] = [layout mutableCopy];
+  }
+  [[self inverse] placeEntities:previous];
+  [self noteModelChanged];
+  [self endEdit];
+}
+
+- (void)keepLayouts:(NSDictionary *)layouts
+{
+  for (NSString *name in layouts)
+    if (_model.entitiesByName[name])
+      _entityLayouts[name] = [layouts[name] mutableCopy];
 }
 
 - (void)replaceModel:(NSManagedObjectModel *)model layouts:(NSDictionary *)layouts
@@ -717,14 +738,21 @@ static NSString *MBUniqueName(NSString *base, NSArray *names)
 
 - (NSString *)addEntity
 {
+  return [self addEntityPlaced:nil];
+}
+
+- (NSString *)addEntityPlaced:(NSDictionary *)layout
+{
   NSString *name = MBUniqueName(@"Entity",
       [self.model.entities valueForKey:@"name"] ?: @[]);
   NSEntityDescription *entity = [[NSEntityDescription alloc] init];
   entity.name = name;
   entity.managedObjectClassName = @"NSManagedObject";
+  NSMutableDictionary *layouts = [self.entityLayouts mutableCopy];
+  if (layout) layouts[name] = [layout copy];
   [self beginEdit:@"Add Entity"];
   [self setEntities:[self.model.entities arrayByAddingObject:entity]
-            layouts:self.entityLayouts];
+            layouts:layouts];
   [self endEdit];
   return name;
 }

@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.Cocoa.XIB" version="3.0" toolsVersion="24127" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="NO" customObjectInstantitationMethod="direct">
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="24127"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <objects>
+        <customObject id="-2" userLabel="File's Owner" customClass="MBDiagramViewController">
+            <connections>
+                <outlet property="view" destination="MBG-root" id="MBG-o-view"/>
+                <outlet property="canvas" destination="MBG-canvas" id="MBG-o-canvas"/>
+                <outlet property="statusLabel" destination="MBG-status" id="MBG-o-status"/>
+                <outlet property="entityMenu" destination="MBG-emenu" id="MBG-o-emenu"/>
+                <outlet property="attributeMenu" destination="MBG-amenu" id="MBG-o-amenu"/>
+                <outlet property="relationshipMenu" destination="MBG-rmenu" id="MBG-o-rmenu"/>
+                <outlet property="canvasMenu" destination="MBG-cmenu" id="MBG-o-cmenu"/>
+            </connections>
+        </customObject>
+        <customObject id="-1" userLabel="First Responder" customClass="FirstResponder"/>
+        <customObject id="-3" userLabel="Application" customClass="NSObject"/>
+        <!-- The items' menus: what the window does to the selection (a
+             right-click selects what it is on) goes to the First Responder,
+             which the window's controller is behind; what the graph does
+             itself, to its owner. -->
+        <menu title="Entity" autoenablesItems="YES" id="MBG-emenu" userLabel="An Entity's">
+            <items>
+                <menuItem title="Add Attribute" id="MBG-e-attr">
+                    <connections>
+                        <action selector="addAttribute:" target="-1" id="MBG-e-attr-a"/>
+                    </connections>
+                </menuItem>
+                <menuItem title="Add Relationship" id="MBG-e-rel">
+                    <connections>
+                        <action selector="addRelationship:" target="-1" id="MBG-e-rel-a"/>
+                    </connections>
+                </menuItem>
+                <menuItem isSeparatorItem="YES" id="MBG-e-sep"/>
+                <menuItem title="Rename" id="MBG-e-rename">
+                    <connections>
+                        <action selector="renameEntity:" target="-2" id="MBG-e-rename-a"/>
+                    </connections>
+                </menuItem>
+                <menuItem title="Delete Entity" id="MBG-e-delete">
+                    <connections>
+                        <action selector="removeEntity:" target="-1" id="MBG-e-delete-a"/>
+                    </connections>
+                </menuItem>
+            </items>
+        </menu>
+        <menu title="Attribute" autoenablesItems="YES" id="MBG-amenu" userLabel="An Attribute's">
+            <items>
+                <menuItem title="Add Attribute" id="MBG-a-attr">
+                    <connections>
+                        <action selector="addAttribute:" target="-1" id="MBG-a-attr-a"/>
+                    </connections>
+                </menuItem>
+                <menuItem title="Delete Attribute" id="MBG-a-delete">
+                    <connections>
+                        <action selector="removeAttribute:" target="-1" id="MBG-a-delete-a"/>
+                    </connections>
+                </menuItem>
+            </items>
+        </menu>
+        <menu title="Relationship" autoenablesItems="YES" id="MBG-rmenu" userLabel="A Relationship's">
+            <items>
+                <menuItem title="Delete Relationship" id="MBG-r-delete">
+                    <connections>
+                        <action selector="removeRelationship:" target="-1" id="MBG-r-delete-a"/>
+                    </connections>
+                </menuItem>
+            </items>
+        </menu>
+        <menu title="Diagram" autoenablesItems="YES" id="MBG-cmenu" userLabel="Nothing's">
+            <items>
+                <menuItem title="Add Entity Here" id="MBG-c-add">
+                    <connections>
+                        <action selector="addEntityHere:" target="-2" id="MBG-c-add-a"/>
+                    </connections>
+                </menuItem>
+                <menuItem isSeparatorItem="YES" id="MBG-c-sep"/>
+                <menuItem title="Arrange" id="MBG-c-arrange">
+                    <connections>
+                        <action selector="arrange:" target="-2" id="MBG-c-arrange-a"/>
+                    </connections>
+                </menuItem>
+                <menuItem title="Zoom to Fit" id="MBG-c-fit">
+                    <connections>
+                        <action selector="zoomToFit:" target="MBG-canvas" id="MBG-c-fit-a"/>
+                    </connections>
+                </menuItem>
+            </items>
+        </menu>
+        <customView id="MBG-root" userLabel="Graph">
+            <rect key="frame" x="0.0" y="0.0" width="698" height="599"/>
+            <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+            <subviews>
+                <button toolTip="Lay the entities out again: parents above their children, the one of a one-to-many above the many" verticalHuggingPriority="750" id="MBG-arrange">
+                    <rect key="frame" x="6" y="573" width="70" height="22"/>
+                    <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                    <buttonCell key="cell" type="push" title="Arrange" bezelStyle="texturedRounded" alignment="center" lineBreakMode="truncatingTail" borderStyle="border" inset="2" id="MBG-arrange-cell">
+                        <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                        <font key="font" metaFont="smallSystem"/>
+                    </buttonCell>
+                    <connections>
+                        <action selector="arrange:" target="-2" id="MBG-arrange-a"/>
+                    </connections>
+                </button>
+                <button toolTip="Zoom out (⌘ and the scroll wheel zoom too)" verticalHuggingPriority="750" id="MBG-out">
+                    <rect key="frame" x="84" y="573" width="28" height="22"/>
+                    <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                    <buttonCell key="cell" type="push" title="−" bezelStyle="texturedRounded" alignment="center" lineBreakMode="truncatingTail" borderStyle="border" inset="2" id="MBG-out-cell">
+                        <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                        <font key="font" metaFont="smallSystem"/>
+                    </buttonCell>
+                    <connections>
+                        <action selector="zoomOut:" target="MBG-canvas" id="MBG-out-a"/>
+                    </connections>
+                </button>
+                <button toolTip="Zoom in" verticalHuggingPriority="750" id="MBG-in">
+                    <rect key="frame" x="114" y="573" width="28" height="22"/>
+                    <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                    <buttonCell key="cell" type="push" title="+" bezelStyle="texturedRounded" alignment="center" lineBreakMode="truncatingTail" borderStyle="border" inset="2" id="MBG-in-cell">
+                        <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                        <font key="font" metaFont="smallSystem"/>
+                    </buttonCell>
+                    <connections>
+                        <action selector="zoomIn:" target="MBG-canvas" id="MBG-in-a"/>
+                    </connections>
+                </button>
+                <button toolTip="Zoom to show the whole diagram" verticalHuggingPriority="750" id="MBG-fit">
+                    <rect key="frame" x="144" y="573" width="44" height="22"/>
+                    <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                    <buttonCell key="cell" type="push" title="Fit" bezelStyle="texturedRounded" alignment="center" lineBreakMode="truncatingTail" borderStyle="border" inset="2" id="MBG-fit-cell">
+                        <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                        <font key="font" metaFont="smallSystem"/>
+                    </buttonCell>
+                    <connections>
+                        <action selector="zoomToFit:" target="MBG-canvas" id="MBG-fit-a"/>
+                    </connections>
+                </button>
+                <button toolTip="Actual size" verticalHuggingPriority="750" id="MBG-actual">
+                    <rect key="frame" x="190" y="573" width="48" height="22"/>
+                    <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                    <buttonCell key="cell" type="push" title="100%" bezelStyle="texturedRounded" alignment="center" lineBreakMode="truncatingTail" borderStyle="border" inset="2" id="MBG-actual-cell">
+                        <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                        <font key="font" metaFont="smallSystem"/>
+                    </buttonCell>
+                    <connections>
+                        <action selector="zoomToActualSize:" target="MBG-canvas" id="MBG-actual-a"/>
+                    </connections>
+                </button>
+                <popUpButton toolTip="Save the diagram as PDF, PNG or SVG" verticalHuggingPriority="750" id="MBG-export" userLabel="Export">
+                    <rect key="frame" x="246" y="572" width="80" height="24"/>
+                    <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                    <popUpButtonCell key="cell" type="push" title="Export" bezelStyle="texturedRounded" alignment="left" controlSize="small" lineBreakMode="truncatingTail" borderStyle="border" imageScaling="proportionallyDown" inset="2" pullsDown="YES" id="MBG-export-cell">
+                        <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
+                        <font key="font" metaFont="smallSystem"/>
+                        <menu key="menu" id="MBG-export-menu">
+                            <items>
+                                <menuItem title="Export" hidden="YES" id="MBG-export-title"/>
+                                <menuItem title="PDF…" id="MBG-export-pdf">
+                                    <connections>
+                                        <action selector="exportPDF:" target="-2" id="MBG-export-pdf-a"/>
+                                    </connections>
+                                </menuItem>
+                                <menuItem title="PNG…" id="MBG-export-png">
+                                    <connections>
+                                        <action selector="exportPNG:" target="-2" id="MBG-export-png-a"/>
+                                    </connections>
+                                </menuItem>
+                                <menuItem title="SVG…" id="MBG-export-svg">
+                                    <connections>
+                                        <action selector="exportSVG:" target="-2" id="MBG-export-svg-a"/>
+                                    </connections>
+                                </menuItem>
+                            </items>
+                        </menu>
+                    </popUpButtonCell>
+                </popUpButton>
+                <button toolTip="Print the diagram" verticalHuggingPriority="750" id="MBG-print">
+                    <rect key="frame" x="330" y="573" width="50" height="22"/>
+                    <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
+                    <buttonCell key="cell" type="push" title="Print…" bezelStyle="texturedRounded" alignment="center" lineBreakMode="truncatingTail" borderStyle="border" inset="2" id="MBG-print-cell">
+                        <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                        <font key="font" metaFont="smallSystem"/>
+                    </buttonCell>
+                    <connections>
+                        <action selector="print:" target="MBG-canvas" id="MBG-print-a"/>
+                    </connections>
+                </button>
+                <textField verticalHuggingPriority="750" id="MBG-status" userLabel="Status">
+                    <rect key="frame" x="388" y="576" width="304" height="16"/>
+                    <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES"/>
+                    <textFieldCell key="cell" lineBreakMode="truncatingTail" alignment="right" id="MBG-status-cell">
+                        <font key="font" metaFont="smallSystem"/>
+                        <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
+                        <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                    </textFieldCell>
+                </textField>
+                <scrollView borderType="none" autohidesScrollers="NO" hasHorizontalScroller="YES" hasVerticalScroller="YES" horizontalLineScroll="10" horizontalPageScroll="10" verticalLineScroll="10" verticalPageScroll="10" usesPredominantAxisScrolling="NO" id="MBG-scroll">
+                    <rect key="frame" x="0.0" y="0.0" width="698" height="567"/>
+                    <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                    <clipView key="contentView" id="MBG-clip">
+                        <rect key="frame" x="0.0" y="0.0" width="683" height="552"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <subviews>
+                            <customView id="MBG-canvas" customClass="DKCanvasView" userLabel="Canvas">
+                                <rect key="frame" x="0.0" y="0.0" width="683" height="552"/>
+                                <autoresizingMask key="autoresizingMask"/>
+                                <connections>
+                                    <outlet property="dataSource" destination="-2" id="MBG-o-source"/>
+                                    <outlet property="delegate" destination="-2" id="MBG-o-delegate"/>
+                                </connections>
+                            </customView>
+                        </subviews>
+                    </clipView>
+                    <scroller key="horizontalScroller" verticalHuggingPriority="750" horizontal="YES" id="MBG-hscroll">
+                        <rect key="frame" x="0.0" y="552" width="683" height="15"/>
+                        <autoresizingMask key="autoresizingMask"/>
+                    </scroller>
+                    <scroller key="verticalScroller" verticalHuggingPriority="750" horizontal="NO" id="MBG-vscroll">
+                        <rect key="frame" x="683" y="0.0" width="15" height="552"/>
+                        <autoresizingMask key="autoresizingMask"/>
+                    </scroller>
+                </scrollView>
+            </subviews>
+        </customView>
+    </objects>
+</document>
