@@ -7,6 +7,19 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		MBDIAG000000000000000B016 /* MBDiagramTests.m in Sources */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F008 /* MBDiagramTests.m */; };
+		MBDIAG000000000000000B015 /* DiagramKitUI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F007 /* DiagramKitUI.xcframework */; };
+		MBDIAG000000000000000B014 /* DiagramKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F006 /* DiagramKit.xcframework */; };
+		MBDIAG000000000000000B013 /* MBDiagram.xib in Resources */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F005 /* MBDiagram.xib */; };
+		MBDIAG000000000000000B012 /* MBDiagramViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F004 /* MBDiagramViewController.m */; };
+		MBDIAG000000000000000B011 /* MBDiagram.m in Sources */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F002 /* MBDiagram.m */; };
+		MBDIAG000000000000000B007 /* DiagramKitUI.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F007 /* DiagramKitUI.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		MBDIAG000000000000000B006 /* DiagramKit.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F006 /* DiagramKit.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		MBDIAG000000000000000B005 /* DiagramKitUI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F007 /* DiagramKitUI.xcframework */; };
+		MBDIAG000000000000000B004 /* DiagramKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F006 /* DiagramKit.xcframework */; };
+		MBDIAG000000000000000B003 /* MBDiagram.xib in Resources */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F005 /* MBDiagram.xib */; };
+		MBDIAG000000000000000B002 /* MBDiagramViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F004 /* MBDiagramViewController.m */; };
+		MBDIAG000000000000000B001 /* MBDiagram.m in Sources */ = {isa = PBXBuildFile; fileRef = MBDIAG000000000000000F002 /* MBDiagram.m */; };
 		C56C63D7DD180F525431F0CC /* Sparkle.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 8B4902744F7495FB86D46E57 /* Sparkle.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		CE39E2D33042F6F60075866A /* MBEditors.m in Sources */ = {isa = PBXBuildFile; fileRef = CE39E2D23042F6F60075866A /* MBEditors.m */; };
 		CD04334519CAD6A21273672B /* MBInspectorViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = E9505760EA8828E8AED2B768 /* MBInspectorViewController.m */; };
@@ -107,6 +120,8 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
+				MBDIAG000000000000000B007 /* DiagramKitUI.xcframework in Embed Frameworks */,
+				MBDIAG000000000000000B006 /* DiagramKit.xcframework in Embed Frameworks */,
 				C56C63D7DD180F525431F0CC /* Sparkle.xcframework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
@@ -115,6 +130,14 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		MBDIAG000000000000000F008 /* MBDiagramTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MBDiagramTests.m; sourceTree = "<group>"; };
+		MBDIAG000000000000000F007 /* DiagramKitUI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = DiagramKitUI.xcframework; path = ../.deps/DiagramKitUI.xcframework; sourceTree = SOURCE_ROOT; };
+		MBDIAG000000000000000F006 /* DiagramKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = DiagramKit.xcframework; path = ../.deps/DiagramKit.xcframework; sourceTree = SOURCE_ROOT; };
+		MBDIAG000000000000000F005 /* MBDiagram.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = MBDiagram.xib; sourceTree = "<group>"; };
+		MBDIAG000000000000000F004 /* MBDiagramViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MBDiagramViewController.m; sourceTree = "<group>"; };
+		MBDIAG000000000000000F003 /* MBDiagramViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MBDiagramViewController.h; sourceTree = "<group>"; };
+		MBDIAG000000000000000F002 /* MBDiagram.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MBDiagram.m; sourceTree = "<group>"; };
+		MBDIAG000000000000000F001 /* MBDiagram.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MBDiagram.h; sourceTree = "<group>"; };
 		8B4902744F7495FB86D46E57 /* Sparkle.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = Sparkle.xcframework; path = ../.deps/Sparkle.xcframework; sourceTree = SOURCE_ROOT; };
 		CE39E2D13042F6F60075866A /* MBEditors.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MBEditors.h; sourceTree = "<group>"; };
 		4D5EF579692FC7FB6A6C5648 /* MBInspector.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = MBInspector.xib; sourceTree = "<group>"; };
@@ -208,6 +231,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				MBDIAG000000000000000B005 /* DiagramKitUI.xcframework in Frameworks */,
+				MBDIAG000000000000000B004 /* DiagramKit.xcframework in Frameworks */,
 				MB0000000000000000000107 /* Cocoa.framework in Frameworks */,
 				MBUPD0000000000000000B002 /* Sparkle.xcframework in Frameworks */,
 			);
@@ -217,6 +242,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				MBDIAG000000000000000B015 /* DiagramKitUI.xcframework in Frameworks */,
+				MBDIAG000000000000000B014 /* DiagramKit.xcframework in Frameworks */,
 				C1767DC70BC830D8CA4016F7 /* Cocoa.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -227,6 +254,13 @@
 		MB0000000000000000000301 = {
 			isa = PBXGroup;
 			children = (
+				MBDIAG000000000000000F007 /* DiagramKitUI.xcframework */,
+				MBDIAG000000000000000F006 /* DiagramKit.xcframework */,
+				MBDIAG000000000000000F005 /* MBDiagram.xib */,
+				MBDIAG000000000000000F004 /* MBDiagramViewController.m */,
+				MBDIAG000000000000000F003 /* MBDiagramViewController.h */,
+				MBDIAG000000000000000F002 /* MBDiagram.m */,
+				MBDIAG000000000000000F001 /* MBDiagram.h */,
 				99A9A0E33FB10DDD497A1483 /* ModelBuilderTests */,
 				8B4902744F7495FB86D46E57 /* Sparkle.xcframework */,
 				CE39E3233043344B0075866A /* MBStepperTextField.h */,
@@ -331,6 +365,7 @@
 		99A9A0E33FB10DDD497A1483 /* ModelBuilderTests */ = {
 			isa = PBXGroup;
 			children = (
+				MBDIAG000000000000000F008 /* MBDiagramTests.m */,
 				BF6973918371E19A14EAFEA4 /* MBDocumentTests.m */,
 				CA754CE95AF2FC70D239001C /* MBEditorsTests.m */,
 				E4ECEDD4A4066ABB5A3E4BD0 /* MBModelWindowTests.m */,
@@ -412,6 +447,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				MBDIAG000000000000000B003 /* MBDiagram.xib in Resources */,
 				MB0000000000000000000105 /* MainMenu.xib in Resources */,
 				CE80DED2303EB3BF0028CAFF /* MBDocumentWindow.xib in Resources */,
 				66CDEECEDA3CE202C0A1B3F7 /* MBInspector.xib in Resources */,
@@ -429,6 +465,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				MBDIAG000000000000000B013 /* MBDiagram.xib in Resources */,
 				D8BA5FDC301321593816CA2A /* MBDocumentWindow.xib in Resources */,
 				737E7E1AFA3A7B031540467C /* MBInspector.xib in Resources */,
 				1A552E381AE52EEE9FD0A33C /* MBDetail.xib in Resources */,
@@ -448,6 +485,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				MBDIAG000000000000000B002 /* MBDiagramViewController.m in Sources */,
+				MBDIAG000000000000000B001 /* MBDiagram.m in Sources */,
 				MB0000000000000000000101 /* main.m in Sources */,
 				MBUPD0000000000000000B000 /* MBAppController.m in Sources */,
 				MBUPD0000000000000000B001 /* MBUpdater-Apple.m in Sources */,
@@ -488,6 +527,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				MBDIAG000000000000000B016 /* MBDiagramTests.m in Sources */,
+				MBDIAG000000000000000B012 /* MBDiagramViewController.m in Sources */,
+				MBDIAG000000000000000B011 /* MBDiagram.m in Sources */,
 				6ACD4FF45DC5725742F75DFB /* CDModelCompiler.m in Sources */,
 				818C636E549DFA188894BC04 /* CDModelSerializer.m in Sources */,
 				A59A01EAE2870DF2D2F8E2DE /* MBDocument.m in Sources */,

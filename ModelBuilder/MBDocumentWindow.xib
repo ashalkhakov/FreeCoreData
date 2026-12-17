@@ -10,6 +10,7 @@
             <connections>
                 <outlet property="entitySegmentedControl" destination="uBb-TQ-RNu" id="L8i-Lc7-bE6" />
                 <outlet property="propertySegmentedControl" destination="FB7-9F-aSh" id="CDm-O46-ayJ" />
+                <outlet property="editorStyleControl" destination="Sty-le-Ctl" id="Sty-le-Out" />
                 <outlet property="window" destination="QvC-M9-y7g" id="9rq-3r-ze4" />
                 <outlet property="sourceListHost" destination="GG5-Pl-XrN" id="GG5-ho-XrN" />
                 <outlet property="detailHost" destination="YoP-xc-BoR" id="YoP-ho-BoR" />
@@ -83,6 +84,21 @@
                                                         </segmentedCell>
                                                         <connections>
                                                             <action selector="sourceSegmentClicked:" target="-2" id="mbA-sg1-src" />
+                                                        </connections>
+                                                    </segmentedControl>
+                                                    <!-- Xcode's Editor Style: the centre as tables or as a graph. -->
+                                                    <segmentedControl toolTip="Editor Style: the entities as tables, or as a UML diagram" verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="Sty-le-Ctl">
+                                                        <rect key="frame" x="385" y="30" width="140" height="40" />
+                                                        <autoresizingMask key="autoresizingMask" flexibleMinX="YES" flexibleMaxX="YES" flexibleMinY="YES" />
+                                                        <segmentedCell key="cell" controlSize="large" borderStyle="border" alignment="left" style="rounded" trackingMode="selectOne" id="Sty-le-Cel">
+                                                            <font key="font" metaFont="system" />
+                                                            <segments>
+                                                                <segment label="Table" width="66" selected="YES" />
+                                                                <segment label="Graph" width="66" tag="1" />
+                                                            </segments>
+                                                        </segmentedCell>
+                                                        <connections>
+                                                            <action selector="editorStyleChanged:" target="-2" id="Sty-le-Act" />
                                                         </connections>
                                                     </segmentedControl>
                                                     <segmentedControl verticalHuggingPriority="750" fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="FB7-9F-aSh">

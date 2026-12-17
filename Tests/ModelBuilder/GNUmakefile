@@ -1,10 +1,11 @@
 # ModelBuilderTests -- ModelBuilder's document and mapping layers, its
 # editors, and its two windows loaded from their XIBs and driven as a user
 # would (MBDocumentTests, MBEditorsTests, MBModelWindowTests,
-# MBMappingEditorTests, MBMappingWindowTests).  An XCTest bundle holding
-# ModelBuilder's sources and XIBs, run by xctest; the windows need a
-# display (the top GNUmakefile's check runs it under xvfb-run when there
-# is none) and the CoreData framework built in the tree.
+# MBMappingEditorTests, MBMappingWindowTests), and its graph
+# (MBDiagramTests).  An XCTest bundle holding ModelBuilder's sources and
+# XIBs, run by xctest; the windows need a display (the top GNUmakefile's
+# check runs it under xvfb-run when there is none) and the CoreData
+# framework built in the tree.
 ifeq ($(GNUSTEP_MAKEFILES),)
 $(error Set GNUSTEP_MAKEFILES (source GNUstep.sh).)
 endif
@@ -28,6 +29,7 @@ ModelBuilderTests_OBJC_FILES = \
 	MBModelWindowTests.m \
 	MBMappingEditorTests.m \
 	MBMappingWindowTests.m \
+	MBDiagramTests.m \
 	$(addprefix $(MODELBUILDER_DIR)/,$(MODELBUILDER_OBJC_FILES))
 
 # The windows' and parts' XIBs: the bundle is where its classes look for them.
@@ -37,7 +39,7 @@ ADDITIONAL_INCLUDE_DIRS += $(MODELBUILDER_INCLUDE_DIRS)
 
 FRAMEWORK_BUILD_DIR = $(firstword $(wildcard $(CURDIR)/../../CoreData.framework/Versions/Current) $(CURDIR)/../../CoreData.framework)
 
-ModelBuilderTests_BUNDLE_LIBS += -lCoreData -lXCTest -lgnustep-gui
+ModelBuilderTests_BUNDLE_LIBS += -lCoreData $(MODELBUILDER_LIBS) -lXCTest -lgnustep-gui
 ADDITIONAL_LIB_DIRS += -L$(FRAMEWORK_BUILD_DIR) -L$(GNUSTEP_SYSTEM_LIBRARIES)
 
 ADDITIONAL_OBJCFLAGS += -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 \

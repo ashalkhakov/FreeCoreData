@@ -23,7 +23,7 @@ ModelBuilder_APPLICATION_ICON = ModelBuilder.png
 
 # Repo-root layout: headers/framework sit one directory up.
 ModelBuilder_INCLUDE_DIRS = $(MODELBUILDER_INCLUDE_DIRS)
-ModelBuilder_OBJC_LIBS += -lCoreData
+ModelBuilder_OBJC_LIBS += -lCoreData $(MODELBUILDER_LIBS)
 ADDITIONAL_LIB_DIRS += -L$(firstword $(wildcard $(CURDIR)/../CoreData.framework/Versions/Current) $(CURDIR)/../CoreData.framework) \
 	-L$(GNUSTEP_SYSTEM_LIBRARIES)
 
