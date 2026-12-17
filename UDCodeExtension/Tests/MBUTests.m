@@ -6,6 +6,7 @@
    Copyright (c) 2026 the GNUstep CoreData port contributors.
    Released under the MIT license. */
 #import <XCTest/XCTest.h>
+#import <objc/runtime.h>
 #import <UDCodeKit/UDCodeDocument.h>
 #import <UDCodeKit/UDLanguageMode.h>
 #import <UDCodeKit/UDLanguageConfiguration.h>
@@ -18,6 +19,10 @@
 #import "MBMappingEditor.h"
 #import "MBSourceListViewController.h"
 #import "MBInspectorViewController.h"
+#import "MBDiagramViewController.h"
+#import "MBDetailViewController.h"
+#import "MBDiagram.h"
+#import "MBWindowController.h"
 #import "DMTabBar.h"
 
 static NSString *const MBUTestModelXML =
@@ -203,6 +208,13 @@ static NSString *const MBUTestModelXML =
   for (NSMenuItem *item in items)
     XCTAssertTrue([item isSeparatorItem] || [item action] != NULL, @"%@", item.title);
   XCTAssertTrue([actions containsObject:@"Add Entity"] && [actions containsObject:@"Add Entity Mapping"]);
+  NSMenuItem *style = nil;
+  for (NSMenuItem *item in items)
+    if ([item.title isEqualToString:@"Editor Style"]) style = item;
+  XCTAssertEqualObjects([style.submenu.itemArray valueForKey:@"title"], (@[ @"Table", @"Graph" ]));
+  XCTAssertEqual([style.submenu itemWithTitle:@"Graph"].tag, 1);
+  for (NSMenuItem *item in style.submenu.itemArray)
+    XCTAssertTrue(sel_isEqual([item action], @selector(showEditorStyle:)), @"%@", item.title);
 }
 
 #pragma mark - The text edits
@@ -258,6 +270,57 @@ static NSString *const MBUTestModelXML =
   [self spin:0.1];
   XCTAssertFalse([[_document.textModel getValue] containsString:@"<entity name=\"Entity\""]);
   XCTAssertNil(tab.modelEditor.model.entitiesByName[@"Entity"], @"read again after the undo");
+}
+
+- (void)testTheGraphIsTheEditorStylesOtherHalfAndItsMovesAreEditsOfTheText
+{
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  [defaults removeObjectForKey:MBEditorStyleDefaultsKey];
+  MBUModelEditorViewController *tab = [self openModel:MBUTestModelXML];
+  MBDiagramViewController *graph = tab.diagramController;
+  XCTAssertNotNil(graph);
+  XCTAssertEqual(graph.modelEditor, tab.modelEditor);
+  XCTAssertTrue([[graph view] isHidden], @"the page first");
+  XCTAssertFalse([[tab.detailController view] isHidden]);
+
+  NSMenuItem *graphItem = [[NSMenuItem alloc] initWithTitle:@"Graph" action:@selector(showEditorStyle:) keyEquivalent:@""];
+  graphItem.tag = 1;
+  XCTAssertTrue([(id)tab validateMenuItem:graphItem]);
+  XCTAssertEqual(graphItem.state, NSOffState);
+  [tab showEditorStyle:graphItem];
+  XCTAssertFalse([[graph view] isHidden]);
+  XCTAssertTrue([[tab.detailController view] isHidden]);
+  XCTAssertTrue([(id)tab validateMenuItem:graphItem]);
+  XCTAssertEqual(graphItem.state, NSOnState);
+  XCTAssertNotNil([graph.diagram entityNamed:@"Person"], @"the model drawn");
+
+  /* A move is one edit of the text; the text's undo puts it back. */
+  _edits = 0;
+  MBSelection *person = [MBSelection entityNamed:@"Person"];
+  NSRect before = [graph.diagram frameOfItem:person];
+  [graph canvas:graph.canvas moveItems:@[ person ] by:NSMakeSize(40, 30)];
+  [self spin:0.1];
+  XCTAssertEqual(_edits, 1u, @"one move, one edit of the text");
+  NSString *moved = [_document.textModel getValue];
+  XCTAssertTrue([moved containsString:@"<element name=\"Person\""], @"%@", moved);
+  [tab undo:nil];
+  [self spin:0.1];
+  XCTAssertTrue(NSEqualPoints([graph.diagram frameOfItem:person].origin, before.origin),
+                @"read again after the undo, the box where it was");
+
+  /* Delete removes what the graph has selected. */
+  tab.modelEditor.selection = person;
+  NSMenuItem *deleteItem = [[NSMenuItem alloc] initWithTitle:@"Delete" action:@selector(delete:) keyEquivalent:@""];
+  XCTAssertTrue([(id)tab validateMenuItem:deleteItem]);
+  [tab delete:nil];
+  [self spin:0.1];
+  XCTAssertNil(tab.modelEditor.model.entitiesByName[@"Person"]);
+
+  NSMenuItem *tableItem = [[NSMenuItem alloc] initWithTitle:@"Table" action:@selector(showEditorStyle:) keyEquivalent:@""];
+  [tab showEditorStyle:tableItem];
+  XCTAssertTrue([[graph view] isHidden]);
+  XCTAssertFalse([(id)tab validateMenuItem:deleteItem], @"Delete is the graph's");
+  [defaults removeObjectForKey:MBEditorStyleDefaultsKey];
 }
 
 - (void)testTheTextChangedAsTextIsReadAgainTheSelectionKept

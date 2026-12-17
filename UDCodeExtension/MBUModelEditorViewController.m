@@ -10,6 +10,8 @@
 #import "MBSourceListViewController.h"
 #import "MBDetailViewController.h"
 #import "MBInspectorViewController.h"
+#import "MBDiagramViewController.h"
+#import "MBWindowController.h"
 #import "MBWindowSupport.h"
 #import "MBUEditorView.h"
 #import "MBUTextEdits.h"
@@ -28,6 +30,7 @@ static const CGFloat MBUSourceListMinimum = 160;
 @property (nonatomic, readwrite, copy) NSString *problem;
 @property (nonatomic, readwrite, strong) MBSourceListViewController *sourceListController;
 @property (nonatomic, readwrite, strong) MBDetailViewController *detailController;
+@property (nonatomic, readwrite, strong) MBDiagramViewController *diagramController;
 @property (nonatomic, readwrite, strong) MBInspectorViewController *modelInspector;
 @property (nonatomic, readwrite, strong) MBInspectorViewController *inspectorController;
 @end
@@ -83,12 +86,14 @@ static const CGFloat MBUSourceListMinimum = 160;
   self.modelEditor = editor;
   self.sourceListController = [[MBSourceListViewController alloc] init];
   self.detailController = [[MBDetailViewController alloc] init];
+  self.diagramController = [[MBDiagramViewController alloc] init];
   self.modelInspector = [[MBInspectorViewController alloc] init];
   self.modelInspector.title = @"Model";
   self.inspectorController = [[MBInspectorViewController alloc] init];
   self.inspectorController.title = @"Data Model";
   self.sourceListController.modelEditor = editor;
   self.detailController.modelEditor = editor;
+  self.diagramController.modelEditor = editor;
   self.modelInspector.modelEditor = editor;
   self.inspectorController.modelEditor = editor;
   [self.modelInspector showOnlyPage:MBInspectorPageIdentity];
@@ -162,12 +167,31 @@ static const CGFloat MBUSourceListMinimum = 160;
   if (self.problem == nil && self.modelEditor != nil) {
     MBUPutView([self.sourceListController view], _sourceListHost);
     MBUPutView([self.detailController view], _detailHost);
+    MBUPutView([self.diagramController view], _detailHost);
+    [self showStyle];
     [_split setHidden:NO];
     [self.problemView setHidden:YES];
   } else {
     [_split setHidden:YES];
     [self.problemLabel setStringValue:self.problem ?: @""];
     [self.problemView setHidden:NO];
+  }
+}
+
+- (BOOL)showsGraph
+{
+  return [[NSUserDefaults standardUserDefaults] integerForKey:MBEditorStyleDefaultsKey] == MBEditorStyleGraph;
+}
+
+/* The page or the graph, as the Editor Style is. */
+- (void)showStyle
+{
+  BOOL graph = self.showsGraph;
+  [[self.detailController view] setHidden:graph];
+  [[self.diagramController view] setHidden:!graph];
+  if (graph && [[self view] window] != nil) {
+    [self.diagramController.canvas reloadData];
+    [[[self view] window] makeFirstResponder:self.diagramController.canvas];
   }
 }
 
@@ -218,6 +242,31 @@ static const CGFloat MBUSourceListMinimum = 160;
 - (IBAction)removeEntity:(id)sender { [self.sourceListController removeEntity:sender]; }
 - (IBAction)addAttribute:(id)sender { [self.detailController addAttribute:sender]; }
 - (IBAction)addRelationship:(id)sender { [self.detailController addRelationship:sender]; }
+- (IBAction)removeAttribute:(id)sender { [self.detailController removeAttribute:sender]; }
+- (IBAction)removeRelationship:(id)sender { [self.detailController removeRelationship:sender]; }
+
+- (IBAction)showEditorStyle:(id)sender
+{
+  [[NSUserDefaults standardUserDefaults]
+      setInteger:[sender tag] == MBEditorStyleGraph ? MBEditorStyleGraph : MBEditorStyleTable
+          forKey:MBEditorStyleDefaultsKey];
+  [self showStyle];
+}
+
+/* The tables have their own − for it, and Delete in a field is the field's. */
+- (IBAction)delete:(id)sender
+{
+  if (!self.showsGraph || self.modelEditor == nil || self.problem != nil) {
+    NSBeep();
+    return;
+  }
+  switch (self.modelEditor.selection.kind) {
+    case MBSelectionEntity: [self.sourceListController removeEntity:sender]; break;
+    case MBSelectionAttribute: [self.detailController removeAttribute:sender]; break;
+    case MBSelectionRelationship: [self.detailController removeRelationship:sender]; break;
+    default: NSBeep(); break;
+  }
+}
 
 - (IBAction)validateModel:(id)sender
 {
@@ -259,6 +308,16 @@ static const CGFloat MBUSourceListMinimum = 160;
   if (self.modelEditor == nil || self.problem != nil) return NO;
   if (sel_isEqual(action, @selector(createManagedObjectSubclass:))) return self.modelEditor.model.entities.count > 0;
   if (sel_isEqual(action, @selector(validateModel:))) return YES;
+  if (sel_isEqual(action, @selector(showEditorStyle:))) {
+    BOOL graph = [item tag] == MBEditorStyleGraph;
+    [item setState:graph == self.showsGraph ? NSOnState : NSOffState];
+    return YES;
+  }
+  if (sel_isEqual(action, @selector(delete:))) {
+    MBSelectionKind kind = self.modelEditor.selection.kind;
+    return self.showsGraph && (kind == MBSelectionEntity || kind == MBSelectionAttribute ||
+                               kind == MBSelectionRelationship);
+  }
   if ([self.sourceListController respondsToSelector:action]) return [self.sourceListController validateMenuItem:item];
   if ([self.detailController respondsToSelector:action]) return [self.detailController validateMenuItem:item];
   return YES;

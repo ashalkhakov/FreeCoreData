@@ -35,7 +35,8 @@ MBUTests_OBJCFLAGS += -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 \
 	-fconstant-string-class=NSConstantString -fobjc-exceptions
 FRAMEWORK_BUILD_DIR = $(firstword $(wildcard $(CURDIR)/../../CoreData.framework/Versions/Current) $(CURDIR)/../../CoreData.framework)
 ADDITIONAL_LIB_DIRS += -L$(FRAMEWORK_BUILD_DIR)
-MBUTests_BUNDLE_LIBS += -lCoreData -lUDCodeKit -lUDPieceTable -lLSPKit -lXCTest -ldispatch
+MBUTests_BUNDLE_LIBS += -lCoreData -lUDCodeKit -lUDPieceTable -lLSPKit -lXCTest -ldispatch \
+	$(MODELBUILDER_LIBS)
 
 include $(GNUSTEP_MAKEFILES)/bundle.make
 

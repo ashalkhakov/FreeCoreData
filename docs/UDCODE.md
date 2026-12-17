@@ -47,10 +47,17 @@ The editors' parts spread over UDCode's window the way an Xcode editor's do:
 | Part | Where it goes in UDCode |
 |---|---|
 | The model's entities, fetch requests, configurations and fetch indexes; a mapping model's entity mappings | The tab, on the left |
-| The selection's page: an entity's attributes and relationships, a fetch request's predicate, a configuration's entities, an entity mapping's property mappings | The tab, on the right |
+| The selection's page: an entity's attributes and relationships, a fetch request's predicate, a configuration's entities, an entity mapping's property mappings; or the model's graph | The tab, on the right |
 | The model's own fields (its version identifier); a mapping model's two models | The inspector pane's first tab after **File** (i) |
 | The inspector for what is selected | The inspector pane's next tab (D for a model, M for a mapping) |
-| Add Entity, Attribute, Relationship, Fetch Request, Configuration, Fetch Index; Remove Entity; Validate Model; Create NSManagedObject Subclass…; Add and Remove Entity Mapping; Show as Text | The **Editor** menu |
+| Add Entity, Attribute, Relationship, Fetch Request, Configuration, Fetch Index; Remove Entity; Validate Model; Create NSManagedObject Subclass…; Add and Remove Entity Mapping; Editor Style; Show as Text | The **Editor** menu |
+
+**Editor > Editor Style > Graph** shows the model in the tab as a UML class
+diagram instead of the selection's page, as in Model Builder (see its README):
+boxes for entities, lines for relationships, triangles to parents. Dragging a
+box, adding, renaming and deleting there are edits of the text like any other,
+and Table brings the page back. Model Builder and the extension remember the
+same choice.
 
 The inspector's fields check what you type before it is stored. A name
 another entity or property already has is refused, as are numbers out of

@@ -74,6 +74,23 @@
                         <action selector="removeEntityMapping:" target="-1" id="mbma-013" />
                     </connections>
                 </menuItem>
+                <menuItem isSeparatorItem="YES" id="mbmn-016" />
+                <menuItem title="Editor Style" id="mbmn-017">
+                    <menu key="submenu" title="Editor Style" id="mbmn-018">
+                        <items>
+                            <menuItem title="Table" id="mbmn-019">
+                                <connections>
+                                    <action selector="showEditorStyle:" target="-1" id="mbma-019" />
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Graph" tag="1" id="mbmn-020">
+                                <connections>
+                                    <action selector="showEditorStyle:" target="-1" id="mbma-020" />
+                                </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
                 <menuItem isSeparatorItem="YES" id="mbmn-014" />
                 <menuItem title="Show as Text" id="mbmn-015">
                     <connections>
