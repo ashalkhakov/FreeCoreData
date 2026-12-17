@@ -370,6 +370,65 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
+/* Alice (salary 9) and Bob (5) fetched into a context, then raised to 12
+   and 7 by another client, which saves. */
+- (NSArray *)employeesChangedElsewhereAfterFetchingInto:(NSManagedObjectContext *)ctx
+{
+    [self populateStore];
+    NSArray *sortByName = @[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ];
+    NSArray *employees = [self fetchEntityNamed:@"Employee" inContext:ctx predicate:nil sortDescriptors:sortByName];
+    XCTAssertEqualObjects([employees valueForKey:@"salary"], (@[ @9, @5 ]));
+
+    NSManagedObjectContext *elsewhere = [self contextWithModel:VersioningTestModelV1() options:nil];
+    NSArray *theirs = [self fetchEntityNamed:@"Employee" inContext:elsewhere predicate:nil sortDescriptors:sortByName];
+    [theirs[0] setValue:@12 forKey:@"salary"];
+    [theirs[1] setValue:@7 forKey:@"salary"];
+    NSError *error = nil;
+    XCTAssertTrue([elsewhere save:&error], @"%@", error);
+    return employees;
+}
+
+/* A fetch leaves the objects a context has already registered as they
+   are, even with shouldRefreshRefetchedObjects set: Core Data documents
+   that the flag refreshes them, but macOS's does not (15.8.3, issue #158),
+   so neither does this port. */
+- (void)testARefetchKeepsTheValuesOfRegisteredObjects
+{
+    NSManagedObjectContext *ctx = [self contextWithModel:VersioningTestModelV1() options:nil];
+    NSArray *employees = [self employeesChangedElsewhereAfterFetchingInto:ctx];
+
+    for (NSNumber *refresh in @[ @NO, @YES ]) {
+        NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Employee"];
+        [fetch setSortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]];
+        [fetch setShouldRefreshRefetchedObjects:[refresh boolValue]];
+        NSError *error = nil;
+        NSArray *again = [ctx executeFetchRequest:fetch error:&error];
+
+        XCTAssertEqualObjects(again, employees, @"refresh %@", refresh);
+        XCTAssertEqualObjects([again valueForKey:@"salary"], (@[ @9, @5 ]), @"refresh %@", refresh);
+    }
+}
+
+/* What does bring them up to date: refreshing each fetched object with
+   its changes merged.  The store's values come in, and what the context
+   changed and has not saved stays. */
+- (void)testRefreshingAFetchedObjectTakesTheStoresValuesAndKeepsUnsavedChanges
+{
+    NSManagedObjectContext *ctx = [self contextWithModel:VersioningTestModelV1() options:nil];
+    NSArray *employees = [self employeesChangedElsewhereAfterFetchingInto:ctx];
+    NSDate *rehired = [NSDate dateWithTimeIntervalSinceReferenceDate:2000];
+    [employees[1] setValue:rehired forKey:@"hireDate"];
+
+    NSError *error = nil;
+    NSArray *again = [ctx executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Employee"] error:&error];
+    for (NSManagedObject *employee in again)
+        [ctx refreshObject:employee mergeChanges:YES];
+
+    XCTAssertEqualObjects([employees valueForKey:@"salary"], (@[ @12, @7 ]));
+    XCTAssertEqualObjects([employees[1] valueForKey:@"hireDate"], rehired);
+    XCTAssertEqualObjects([[employees[1] changedValues] allKeys], @[ @"hireDate" ]);
+}
+
 /* Text is ordered by code point, sorted and compared, as Core Data's own
    store orders it - not as -compare: orders it in memory, where a
    precomposed é is e and an accent, before f, and a character past the
