@@ -1698,6 +1698,11 @@ static id CDAggregateValue(NSString *function,NSString *keyPath,NSArray *snapsho
      if(fetched==nil)
       return nil;
 
+     /* The rows read, as with nothing pending: a refresh after this
+        fetch takes them, as on Apple. */
+     if(resultType==NSManagedObjectResultType && [fetchRequest includesPropertyValues])
+      [self _prefetchRowsForObjects:fetched fromStore:genericStore];
+
      for(NSManagedObject *check in fetched){
       if(![seen containsObject:check]){
        [seen addObject:check];
