@@ -1,14 +1,18 @@
-# FreeCoreData on macOS: Model Builder, and the tests that run against
+# FreeCoreData on macOS: Model Builder, momc, and the tests that run against
 # Apple's Core Data. (The framework itself is GNUstep's Core Data; on macOS
 # Apple's is used, so there is no framework to build or publish here.)
 #
-#   make -f Makefile.apple                        Model Builder (Release, universal), and
-#                                                 UDCode's Core Data extension
+#   make -f Makefile.apple                        Model Builder (Release, universal), momc
+#                                                 over Apple's Core Data (universal: its
+#                                                 --xml and --objj, for a Cappuccino
+#                                                 application's model), and UDCode's
+#                                                 Core Data extension
 #   make -f Makefile.apple check                  the unit tests against Apple's Core Data,
 #                                                 Model Builder's (ModelBuilderTests), the
 #                                                 extension's (MBUTests), and the SQL stores
 #                                                 built for testing
-#   make -f Makefile.apple install DESTDIR=...    ModelBuilder.app
+#   make -f Makefile.apple install DESTDIR=...    ModelBuilder.app, and bin/momc for what
+#                                                 builds on FreeCoreData (its -apple.zip)
 #
 # What it builds on is in .deps/ (Sparkle, DiagramKit, UDCode's SDK), fetched by
 # the versions in .github/pins.env: gnustep-release-actions' scripts/deps.sh
@@ -19,7 +23,18 @@ RESULTS := $(or $(RUNNER_TEMP),build)
 # UDCODEKIT_VERSION): its bundle (Scripts/udcx.sh packages it), and its tests.
 EXTENSION = $(if $(wildcard .deps/UDCodeKit.xcframework),UDCodeExtension/ModelBuilderExtension.xcodeproj)
 
+# momc over Apple's Core Data: its headers, not FreeCoreData's (no -I of
+# the repository's root, whose CoreData/ would be found first).
+MOMC = build/momc
+MOMC_SOURCES = $(addprefix Tools/momc/,momc.m CDModelCompiler.m CDModelSerializer.m CDCodeGenerator.m)
+
 .PHONY: all check install backends clean
+all: $(MOMC)
+$(MOMC): $(MOMC_SOURCES) $(wildcard Tools/momc/*.h)
+	mkdir -p build
+	clang -fobjc-arc -mmacosx-version-min=14.0 -arch arm64 -arch x86_64 -Wall -Wno-deprecated-declarations \
+	  $(MOMC_SOURCES) -framework CoreData -framework Foundation -o $@
+
 all:
 	@for f in Sparkle DiagramKit DiagramKitUI; do test -d .deps/$$f.xcframework \
 	  || { echo "no .deps/$$f.xcframework: fetch .deps (gnustep-release-actions' scripts/deps.sh apple)"; exit 1; }; done
@@ -28,7 +43,12 @@ all:
 	$(if $(EXTENSION),xcodebuild -project $(EXTENSION) -scheme ModelBuilder \
 	  -destination 'generic/platform=macOS' -configuration Release -derivedDataPath $(DERIVED) build)
 
-check: backends
+check: backends $(MOMC)
+	rm -rf build/momc-check
+	$(MOMC) --xml Examples/EmployeeDirectory/EmployeeDirectory.xcdatamodeld build/momc-check/EmployeeDirectory.momd
+	plutil -lint build/momc-check/EmployeeDirectory.momd/*.mom build/momc-check/EmployeeDirectory.momd/VersionInfo.plist
+	$(MOMC) --codegen --all --objj Examples/EmployeeDirectory/EmployeeDirectory.xcdatamodeld build/momc-check/Classes
+	ls build/momc-check/Classes/*.j
 	rm -rf $(RESULTS)/CoreDataTests.xcresult
 	xcodebuild -project CoreDataTests.xcodeproj -scheme CoreDataTests \
 	  -destination 'platform=macOS' -configuration Debug -derivedDataPath $(DERIVED) \
@@ -57,6 +77,8 @@ install: all
 	mkdir -p $(DESTDIR)
 	rm -rf $(DESTDIR)/ModelBuilder.app
 	ditto $(DERIVED)/Build/Products/Release/ModelBuilder.app $(DESTDIR)/ModelBuilder.app
+	mkdir -p $(DESTDIR)/bin
+	cp $(MOMC) $(DESTDIR)/bin/momc
 
 clean:
 	rm -rf build
