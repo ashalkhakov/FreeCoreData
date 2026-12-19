@@ -169,7 +169,10 @@ Tools/momc/obj/momc --xml Model.xcdatamodeld Resources/Model.momd
 Tools/momc/obj/momc --codegen --objj Model.xcdatamodeld Classes
 ```
 
-The model is the same one, read back by either framework. The classes are
+On a Mac, FreeCoreData's release has momc for this over Apple's Core Data
+(`bin/momc` in `freecoredata-<version>-apple.zip`; `make -f Makefile.apple`
+builds it as `build/momc`). The model is the same one, read back by either
+framework. The classes are
 `CPManagedObject` subclasses, split as the Objective-C ones are:
 `<Class>+CoreDataClass.j`, and `<Class>+CoreDataProperties.j` with
 `+fetchRequest` and, in a comment, the accessors the entity gives the

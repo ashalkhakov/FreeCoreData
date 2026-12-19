@@ -15,6 +15,9 @@ CoreData.framework/
 .DS_Store
 *.xcworkspace/xcuserdata/
 DerivedData/
+# Makefile.apple's momc and its check
+build/momc
+build/momc-check/
 *.xcodeproj/xcuserdata/
 *.xcuserstate
 .DS_Store
