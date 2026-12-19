@@ -33,5 +33,33 @@
 			<string>xml</string>
 		</dict>
 	</array>
+	<!-- File › New › File from Template…'s Data Model (VS Code's contributes:
+	     the file/newFile menu's entry, its command MBUExtension's). -->
+	<key>contributes</key>
+	<dict>
+		<key>commands</key>
+		<array>
+			<dict>
+				<key>command</key>
+				<string>coredata.newModel</string>
+				<key>title</key>
+				<string>New Data Model…</string>
+				<key>shortTitle</key>
+				<string>Data Model…</string>
+			</dict>
+		</array>
+		<key>menus</key>
+		<dict>
+			<key>file/newFile</key>
+			<array>
+				<dict>
+					<key>command</key>
+					<string>coredata.newModel</string>
+					<key>group</key>
+					<string>Core Data</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 </dict>
 </plist>
