@@ -11,6 +11,7 @@
 #import <UDCodeKit/UDLanguageMode.h>
 #import <UDCodeKit/UDLanguageConfiguration.h>
 #import <UDPieceTable/UDTextModel.h>
+#import <UDCodeKit/UDCommands.h>
 #import "MBUExtension.h"
 #import "MBUModelEditorViewController.h"
 #import "MBUMappingEditorViewController.h"
@@ -391,6 +392,31 @@ static NSString *const MBUTestModelXML =
   [files removeItemAtPath:empty error:NULL];
   XCTAssertNil(tab.mappingEditor);
   XCTAssertTrue([tab.problem hasPrefix:@"This mapping model cannot be shown"], @"%@", tab.problem);
+}
+
+- (void)testNewModelIsInFileNewsMenuAndMakesAModel
+{
+  NSString *path = [[NSBundle bundleForClass:[MBUExtension class]] pathForResource:@"LanguageInfo" ofType:@"plist"];
+  NSDictionary *contributes = [NSDictionary dictionaryWithContentsOfFile:path][@"contributes"];
+  XCTAssertNotNil(contributes, @"%@", path);
+  UDCommandRegistry *commands = [[UDCommandRegistry alloc] init];
+  [commands addContributions:contributes source:@"Core Data"];
+  NSArray<UDMenuEntry *> *entries = [commands entriesOfMenu:UDMenuNewFile];
+  XCTAssertEqualObjects([entries valueForKey:@"command"], @[ MBUNewModelCommand ]);
+  XCTAssertEqualObjects([entries valueForKey:@"title"], @[ @"Data Model…" ]);
+  XCTAssertEqualObjects([entries valueForKey:@"group"], @[ @"Core Data" ]);
+
+  [[[MBUExtension alloc] init] extensionDidLoad:[NSBundle bundleForClass:[MBUExtension class]]];
+  XCTAssertTrue([[UDCommandRegistry sharedRegistry] hasCommand:MBUNewModelCommand]);
+
+  NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID UUID].UUIDString];
+  NSURL *url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"Model.xcdatamodeld"]];
+  NSError *error = nil;
+  XCTAssertTrue([MBUExtension makeModelAtURL:url error:&error], @"%@", error);
+  NSString *contents = [NSString stringWithContentsOfURL:[url URLByAppendingPathComponent:@"Model.xcdatamodel/contents"]
+                                                encoding:NSUTF8StringEncoding error:&error];
+  XCTAssertTrue([MBUExtension textIsAModel:contents], @"%@ %@", contents, error);
+  [[NSFileManager defaultManager] removeItemAtPath:folder error:NULL];
 }
 
 @end

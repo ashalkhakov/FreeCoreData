@@ -39,6 +39,12 @@ themselves works too, and a file of either name that is not a model opens as
 text, coloured as XML. Open Folder still opens any of these folders as a
 project.
 
+**File > New > File from Template…** lists **Data Model…** under Core Data
+(the extension's `coredata.newModel` command, in VS Code's `file/newFile`
+menu). It asks where to save, starting in the window's project folder, makes
+a `.xcdatamodeld` there with one version, `Model.xcdatamodel`, as Model
+Builder's New saves one, and opens it.
+
 Adding a version and changing the current one are Model Builder's for now: the
 Editor menu has neither.
 

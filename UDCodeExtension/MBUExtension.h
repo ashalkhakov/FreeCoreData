@@ -16,10 +16,17 @@
 #import <AppKit/AppKit.h>
 #import <UDCodeKit/UDExtension.h>
 
+/* "coredata.newModel" (LanguageInfo.plist's contributes). */
+extern NSString *const MBUNewModelCommand;
+
 @interface MBUExtension : NSObject <UDExtension>
 /* The Editor menu's items, from MBUEditorMenus.xib. */
 + (NSArray<NSMenuItem *> *)editorMenuItems;
 /* Whether the text is a Core Data model's contents, or a mapping model's. */
 + (BOOL)textIsAModel:(NSString *)text;
 + (BOOL)textIsAMappingModel:(NSString *)text;
+/* A new model at url (an .xcdatamodeld, its one version Model.xcdatamodel),
+   as ModelBuilder's New saves one: what File › New › File from Template…'s
+   Data Model… makes where the save panel says, then opens. */
++ (BOOL)makeModelAtURL:(NSURL *)url error:(NSError **)error;
 @end

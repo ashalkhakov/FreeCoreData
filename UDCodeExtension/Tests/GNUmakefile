@@ -29,6 +29,7 @@ MBUTests_RESOURCE_FILES = \
 	../MBUModelEditor.xib \
 	../MBUMappingEditor.xib \
 	../MBUEditorMenus.xib \
+	../Resources/LanguageInfo.plist \
 	$(addprefix $(MODELBUILDER_DIR)/,$(MODELBUILDER_RESOURCE_FILES))
 MBUTests_INCLUDE_DIRS = -I.. $(MODELBUILDER_INCLUDE_DIRS)
 MBUTests_OBJCFLAGS += -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 \

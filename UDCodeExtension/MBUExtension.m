@@ -7,6 +7,12 @@
 #import <UDPieceTable/UDTextModel.h>
 #import "MBUModelEditorViewController.h"
 #import "MBUMappingEditorViewController.h"
+#import "MBDocument.h"
+#import <UDCodeKit/UDCommands.h>
+#import <UDCodeKit/UDWorkbench.h>
+#import <UDCodeKit/UDProject.h>
+
+NSString *const MBUNewModelCommand = @"coredata.newModel";
 
 @implementation MBUExtension
 
@@ -37,9 +43,43 @@
   return [text rangeOfString:@"XDDEVMAPPINGMODEL"].location != NSNotFound;
 }
 
++ (BOOL)makeModelAtURL:(NSURL *)url error:(NSError **)error
+{
+  return [[[MBDocument alloc] init] writeToURL:url ofType:@"xcdatamodeld" error:error];
+}
+
+/* Data Model…: where the save panel says (the window's project's folder to
+   start with), a new model, opened in the window. */
++ (void)newModelInWorkbench:(id<UDWorkbench>)workbench
+{
+  NSSavePanel *panel = [NSSavePanel savePanel];
+  panel.title = @"New Data Model";
+  panel.prompt = @"Create";
+  panel.nameFieldStringValue = @"Model.xcdatamodeld";
+  panel.canCreateDirectories = YES;
+  NSURL *folder = workbench.project.folderURL;
+  if (folder) panel.directoryURL = folder;
+  if ([panel runModal] != NSModalResponseOK || !panel.URL) return;
+  NSURL *url = panel.URL;
+  if (![url.pathExtension isEqualToString:@"xcdatamodeld"])
+    url = [url URLByAppendingPathExtension:@"xcdatamodeld"];
+  NSError *error = nil;
+  if (![self makeModelAtURL:url error:&error]) {
+    [NSApp presentError:error];
+    return;
+  }
+  [[UDCommandRegistry sharedRegistry] executeCommand:@"vscode.open" workbench:workbench arguments:@[ url ]];
+}
+
 - (void)extensionDidLoad:(NSBundle *)bundle
 {
   (void)bundle;
+  [[UDCommandRegistry sharedRegistry] registerCommand:MBUNewModelCommand
+                                              handler:^id(id<UDWorkbench> workbench, NSArray *arguments) {
+    (void)arguments;
+    [MBUExtension newModelInWorkbench:workbench];
+    return nil;
+  }];
 }
 
 - (void)extensionWillUnload:(NSBundle *)bundle
