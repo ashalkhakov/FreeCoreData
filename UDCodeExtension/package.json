@@ -6,6 +6,6 @@
   "version": "0.0.0",
   "license": "MIT",
   "repository": "https://github.com/ashalkhakov/FreeCoreData",
-  "engines": { "udcode": "^0.22.6" },
+  "engines": { "udcode": "^0.22.16" },
   "main": "./ModelBuilder.bundle"
 }
